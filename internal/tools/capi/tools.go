@@ -1,7 +1,7 @@
 package capi
 
 import (
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -25,7 +25,7 @@ func RegisterCAPITools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 	// capi_list_clusters tool
 	listClustersTool := mcp.NewTool("capi_list_clusters",
-		tooldesc.Describe("List the workload clusters managed by CAPI that you can access: name, organization, provider, release, status, age.", "Results are limited by default; narrow with the filters or raise limit."),
+		tooldescmcpgo.Describe("List the workload clusters managed by CAPI that you can access: name, organization, provider, release, status, age.", "Results are limited by default; narrow with the filters or raise limit."),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -53,7 +53,7 @@ func RegisterCAPITools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 	// capi_get_cluster tool
 	getClusterTool := mcp.NewTool("capi_get_cluster",
-		tooldesc.Describe("Get detailed information about a specific CAPI cluster including metadata, status, labels, and annotations.", ""),
+		tooldescmcpgo.Describe("Get detailed information about a specific CAPI cluster including metadata, status, labels, and annotations.", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -67,7 +67,7 @@ func RegisterCAPITools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 	// capi_resolve_cluster tool
 	resolveClusterTool := mcp.NewTool("capi_resolve_cluster",
-		tooldesc.Describe("Resolve a partial cluster name pattern to its full identifier. Useful when you only know part of a cluster name.", ""),
+		tooldescmcpgo.Describe("Resolve a partial cluster name pattern to its full identifier. Useful when you only know part of a cluster name.", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -81,7 +81,7 @@ func RegisterCAPITools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 	// capi_cluster_health tool
 	clusterHealthTool := mcp.NewTool("capi_cluster_health",
-		tooldesc.Describe("Check the health status of a CAPI cluster. Returns overall health, component status, and individual health checks.", ""),
+		tooldescmcpgo.Describe("Check the health status of a CAPI cluster. Returns overall health, component status, and individual health checks.", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),

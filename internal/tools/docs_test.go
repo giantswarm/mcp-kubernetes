@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/giantswarm/mcp-toolkit/tooldesc/tooldesctest"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -61,13 +62,15 @@ func allTools(t *testing.T) []mcp.Tool {
 // input schema as a model reads them — equal to the registered tools.
 // TOOLS_DOC_UPDATE=1 rewrites the file (`make tools-doc`).
 func TestToolsDocIsCurrent(t *testing.T) {
-	tooldesctest.AssertDoc(t, allTools(t), docsHeader, "../../docs/tools.md")
+	page, err := tooldescmcpgo.RenderDoc(allTools(t), docsHeader)
+	require.NoError(t, err)
+	tooldesctest.AssertDocFile(t, "../../docs/tools.md", page)
 }
 
 // TestToolDescriptionBudgets holds the registered descriptions, the hidden
 // aliases' included, to the budget of giantswarm/giantswarm#38592.
 func TestToolDescriptionBudgets(t *testing.T) {
-	require.NoError(t, tooldesc.Check(registeredTools(t), tooldesc.DefaultBudget))
+	require.NoError(t, tooldescmcpgo.Check(registeredTools(t), tooldesc.DefaultBudget))
 }
 
 // TestReadOnlyToolsAreNotDestructive: a read-only tool says so in full, or

@@ -3,7 +3,7 @@ package cluster
 import (
 	"fmt"
 
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -18,7 +18,7 @@ func RegisterClusterTools(s *mcpserver.MCPServer, sc *server.ServerContext) erro
 
 	// api_resources tool
 	apiResourcesOpts := []mcp.ToolOption{
-		tooldesc.Describe("List available API resources in the cluster", ""),
+		tooldescmcpgo.Describe("List available API resources in the cluster", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -48,7 +48,7 @@ func RegisterClusterTools(s *mcpserver.MCPServer, sc *server.ServerContext) erro
 
 	// cluster_health tool
 	clusterHealthOpts := []mcp.ToolOption{
-		tooldesc.Describe("Check the health of the cluster's components and nodes: overall status, component health and a node list.", "The node list is capped by nodesLimit; per-node conditions only with includeNodeConditions: true."),
+		tooldescmcpgo.Describe("Check the health of the cluster's components and nodes: overall status, component health and a node list.", "The node list is capped by nodesLimit; per-node conditions only with includeNodeConditions: true."),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),

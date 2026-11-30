@@ -14,10 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/giantswarm/mcp-toolkit/brand"
-	tklogging "github.com/giantswarm/mcp-toolkit/logging"
-	"github.com/giantswarm/mcp-toolkit/middleware/responsecap"
-	"github.com/giantswarm/mcp-toolkit/middleware/timeout"
+	brandmcpgo "github.com/giantswarm/mcp-toolkit/brand/mcpgo"
+	tklogging "github.com/giantswarm/mcp-toolkit/telemetry/logging"
+	"github.com/giantswarm/mcp-toolkit/toolpolicy"
+	policymcpgo "github.com/giantswarm/mcp-toolkit/toolpolicy/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -936,13 +936,16 @@ func runServe(config ServeConfig) error {
 
 	mcpSrv := mcpserver.NewMCPServer(serviceName, rootCmd.Version, append(instrumentation.MCPServerOptions(),
 		mcpserver.WithToolCapabilities(true),
-		brand.WithIcon(kubernetesLogo),
+		brandmcpgo.WithIcon(kubernetesLogo),
 		mcpserver.WithHooks(hooks),
 		mcpserver.WithInputSchemaValidation(),
 		mcpserver.WithStrictInputSchemaDefault(),
 		mcpserver.WithToolFilter(tools.HideDeprecatedAliasesFilter),
-		mcpserver.WithToolHandlerMiddleware(timeout.New(30*time.Second)),
-		mcpserver.WithToolHandlerMiddleware(responsecap.New(responsecap.Options{})),
+		policymcpgo.New(toolpolicy.Options{
+			Timeout:        30 * time.Second,
+			MaxResultBytes: 128 << 10,
+			Logger:         logger,
+		}),
 	)...)
 
 	// Register all tool categories
