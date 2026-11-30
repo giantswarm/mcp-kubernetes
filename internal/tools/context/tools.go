@@ -1,7 +1,7 @@
 package contexttools
 
 import (
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -21,7 +21,7 @@ func RegisterContextTools(s *mcpserver.MCPServer, sc *server.ServerContext) erro
 
 	// context_list tool
 	listContextsOpts := []mcp.ToolOption{
-		tooldesc.Describe("List all available Kubernetes contexts", ""),
+		tooldescmcpgo.Describe("List all available Kubernetes contexts", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -31,7 +31,7 @@ func RegisterContextTools(s *mcpserver.MCPServer, sc *server.ServerContext) erro
 
 	// context_get_current tool
 	getCurrentContextOpts := []mcp.ToolOption{
-		tooldesc.Describe("Get the current Kubernetes context", ""),
+		tooldescmcpgo.Describe("Get the current Kubernetes context", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -41,7 +41,7 @@ func RegisterContextTools(s *mcpserver.MCPServer, sc *server.ServerContext) erro
 
 	// context_use tool
 	useContextOpts := []mcp.ToolOption{
-		tooldesc.Describe("Switch to a different Kubernetes context", ""),
+		tooldescmcpgo.Describe("Switch to a different Kubernetes context", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),

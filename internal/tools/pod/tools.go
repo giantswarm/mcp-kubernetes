@@ -1,7 +1,7 @@
 package pod
 
 import (
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -16,7 +16,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 	// logs tool
 	logsOpts := []mcp.ToolOption{
-		tooldesc.Describe("Get logs from a pod container", ""),
+		tooldescmcpgo.Describe("Get logs from a pod container", ""),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -64,7 +64,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 	// exec tool
 	if tools.IsMutatingOperationAllowed(sc, "exec") {
 		execOpts := []mcp.ToolOption{
-			tooldesc.Describe("Execute a command inside a pod container", ""),
+			tooldescmcpgo.Describe("Execute a command inside a pod container", ""),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithIdempotentHintAnnotation(false),
@@ -107,7 +107,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 	if !sc.InClusterMode() && tools.IsMutatingOperationAllowed(sc, "port-forward") {
 		// port_forward tool
 		portForwardOpts := []mcp.ToolOption{
-			tooldesc.Describe("Port-forward to a pod or service", ""),
+			tooldescmcpgo.Describe("Port-forward to a pod or service", ""),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(false),
 			mcp.WithIdempotentHintAnnotation(false),
@@ -143,7 +143,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 		// list_port_forward_sessions tool
 		listSessionsTool := mcp.NewTool("list_port_forward_sessions",
-			tooldesc.Describe("List all active port forwarding sessions", ""),
+			tooldescmcpgo.Describe("List all active port forwarding sessions", ""),
 			tools.ReadOnly(),
 			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithSchemaAdditionalProperties(false),
@@ -153,7 +153,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 		// stop_port_forward_session tool
 		stopSessionTool := mcp.NewTool("stop_port_forward_session",
-			tooldesc.Describe("Stop a specific port forwarding session by ID", ""),
+			tooldescmcpgo.Describe("Stop a specific port forwarding session by ID", ""),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithIdempotentHintAnnotation(false),
@@ -169,7 +169,7 @@ func RegisterPodTools(s *mcpserver.MCPServer, sc *server.ServerContext) error {
 
 		// stop_all_port_forward_sessions tool
 		stopAllSessionsTool := mcp.NewTool("stop_all_port_forward_sessions",
-			tooldesc.Describe("Stop all active port forwarding sessions", ""),
+			tooldescmcpgo.Describe("Stop all active port forwarding sessions", ""),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithIdempotentHintAnnotation(true),

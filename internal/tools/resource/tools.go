@@ -3,7 +3,7 @@ package resource
 import (
 	"fmt"
 
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
@@ -96,7 +96,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// get tool
 	getResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Get a specific Kubernetes resource by name.", "Secret data is always masked."),
+		tooldescmcpgo.Describe("Get a specific Kubernetes resource by name.", "Secret data is always masked."),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -122,7 +122,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// list tool
 	listResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("List Kubernetes resources of a type, narrowed by namespace, label or field selectors, or a client-side filter.", fmt.Sprintf("limit takes events newest first: an event query scans at most %d matches (the answer says when it hit that: narrow it) and returns no continue token; passing one gives unsorted API order. Every other type comes in API order (namespace/name), so limit takes an alphabetical prefix, not the newest or the worst. Nothing selects by age, filter included. Examples: {\"resourceType\": \"pods\", \"allNamespaces\": true}, {\"resourceType\": \"clusters\", \"apiGroup\": \"cluster.x-k8s.io\"}.", listSortScanLimit)),
+		tooldescmcpgo.Describe("List Kubernetes resources of a type, narrowed by namespace, label or field selectors, or a client-side filter.", fmt.Sprintf("limit takes events newest first: an event query scans at most %d matches (the answer says when it hit that: narrow it) and returns no continue token; passing one gives unsorted API order. Every other type comes in API order (namespace/name), so limit takes an alphabetical prefix, not the newest or the worst. Nothing selects by age, filter included. Examples: {\"resourceType\": \"pods\", \"allNamespaces\": true}, {\"resourceType\": \"clusters\", \"apiGroup\": \"cluster.x-k8s.io\"}.", listSortScanLimit)),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -179,7 +179,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// describe tool
 	describeResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Get detailed information about a Kubernetes resource, including its events.", "Secret data is always masked."),
+		tooldescmcpgo.Describe("Get detailed information about a Kubernetes resource, including its events.", "Secret data is always masked."),
 		tools.ReadOnly(),
 		mcp.WithOpenWorldHintAnnotation(false),
 		mcp.WithSchemaAdditionalProperties(false),
@@ -210,7 +210,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// create tool
 	createResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Create a new Kubernetes resource from a manifest", ""),
+		tooldescmcpgo.Describe("Create a new Kubernetes resource from a manifest", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(false),
@@ -232,7 +232,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// apply tool
 	applyResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Apply a Kubernetes manifest (create or update)", ""),
+		tooldescmcpgo.Describe("Apply a Kubernetes manifest (create or update)", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -254,7 +254,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// delete tool
 	deleteResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Delete a Kubernetes resource.", ""),
+		tooldescmcpgo.Describe("Delete a Kubernetes resource.", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(false),
@@ -275,7 +275,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// patch tool
 	patchResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Patch a Kubernetes resource with specific changes.", ""),
+		tooldescmcpgo.Describe("Patch a Kubernetes resource with specific changes.", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -305,7 +305,7 @@ func RegisterResourceTools(s *mcpserver.MCPServer, sc *server.ServerContext) err
 
 	// scale tool
 	scaleResourceOpts := []mcp.ToolOption{
-		tooldesc.Describe("Scale a Kubernetes resource (deployment, replicaset, etc.)", ""),
+		tooldescmcpgo.Describe("Scale a Kubernetes resource (deployment, replicaset, etc.)", ""),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),

@@ -7,7 +7,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
-	"github.com/giantswarm/mcp-toolkit/tooldesc"
+	tooldescmcpgo "github.com/giantswarm/mcp-toolkit/tooldesc/mcpgo"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/server"
 )
@@ -86,7 +86,7 @@ func MaybeAddDeprecatedAlias(
 		return
 	}
 	aliasOpts := append([]mcp.ToolOption(nil), opts...)
-	aliasOpts = append(aliasOpts, tooldesc.Describe(
+	aliasOpts = append(aliasOpts, tooldescmcpgo.Describe(
 		fmt.Sprintf("[DEPRECATED] Use `%s` instead: this old name goes away in a future release.", primaryName), "",
 	))
 	s.AddTool(mcp.NewTool(aliasName, aliasOpts...), WrapWithAuditLogging(aliasName, handler, sc))
