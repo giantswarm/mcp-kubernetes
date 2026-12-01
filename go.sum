@@ -124,8 +124,8 @@ github.com/giantswarm/mcp-oauth v1.24.0 h1:xLP86BZkVkmMj4a2wu+HeBCeHMvntOd+fS4tZ
 github.com/giantswarm/mcp-oauth v1.24.0/go.mod h1:CejmfrIg1cGdqzTb/F0N0zwpa1fXgpvH3cpDcswf5yY=
 github.com/giantswarm/mcp-toolkit v0.16.0 h1:YOY/Kx3OOExfuDE2NrQlu5iRhv6K5GWR8ZXoYCoBqMk=
 github.com/giantswarm/mcp-toolkit v0.16.0/go.mod h1:1xB75s1MpJPDHLvLJU0+Fc7fw+8NR3O8A+AMLgfuXaE=
-github.com/giantswarm/mcp-toolkit/telemetry v0.1.0 h1:NGpD274MxJs4NATtEBycoy9SzSJ4Rfb3UYE40gU4hi0=
-github.com/giantswarm/mcp-toolkit/telemetry v0.1.0/go.mod h1:1ts4TRPB1lhCv+ejw4g4zUbCVzjSqF4yQp3+W95uvok=
+github.com/giantswarm/mcp-toolkit/telemetry v0.1.1 h1:quKzabXlRbfGSzMiQvN0S4NFq00mY3oumYv9GxXt1dE=
+github.com/giantswarm/mcp-toolkit/telemetry v0.1.1/go.mod h1:1ts4TRPB1lhCv+ejw4g4zUbCVzjSqF4yQp3+W95uvok=
 github.com/giantswarm/selfupdate-cosign v0.3.30 h1:7wv5tls/7UBv1vbtEUbFtLgx+kKWSLjE5hPAttMqrXk=
 github.com/giantswarm/selfupdate-cosign v0.3.30/go.mod h1:aqZcrB1siDoxywXXOjr82nPlADx6Grac+PxtKPNFlNw=
 github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
