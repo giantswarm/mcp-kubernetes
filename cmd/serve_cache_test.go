@@ -42,3 +42,38 @@ func TestApplyBearerClientCacheConfig(t *testing.T) {
 		require.ErrorContains(t, applyBearerClientCacheConfig(&k8s.ClientConfig{}, CAPIModeConfig{CacheTTL: "ten minutes"}), "CLIENT_CACHE_TTL")
 	})
 }
+
+func TestConfigureDiscoveryCaches(t *testing.T) {
+	for _, testCase := range []struct {
+		name             string
+		enabled          bool
+		mode             string
+		disableCaching   bool
+		workloadDisabled bool
+	}{
+		{name: "default impersonation", enabled: true},
+		{name: "global bypass", workloadDisabled: true},
+		{name: "SSO cached", enabled: true, mode: "sso-passthrough"},
+		{name: "SSO caching disabled", enabled: true, mode: "sso-passthrough", disableCaching: true, workloadDisabled: true},
+		{name: "impersonation ignores SSO caching flag", enabled: true, mode: "impersonation", disableCaching: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			management, workload := configureDiscoveryCaches(ServeConfig{
+				DiscoveryCache: DiscoveryCacheServeConfig{Enabled: testCase.enabled},
+				CAPIMode: CAPIModeConfig{WorkloadClusterAuth: WorkloadClusterAuthConfig{
+					Mode: testCase.mode, DisableCaching: testCase.disableCaching,
+				}},
+			})
+			if testCase.enabled {
+				require.NotNil(t, management)
+			} else {
+				require.Nil(t, management)
+			}
+			if testCase.workloadDisabled {
+				require.Nil(t, workload)
+			} else {
+				require.Same(t, management, workload)
+			}
+		})
+	}
+}

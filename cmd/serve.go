@@ -87,6 +87,19 @@ func applyBearerClientCacheConfig(k8sConfig *k8s.ClientConfig, capi CAPIModeConf
 	return nil
 }
 
+func configureDiscoveryCaches(config ServeConfig) (managementCache, workloadCache *k8s.DiscoveryCache) {
+	if !config.DiscoveryCache.Enabled {
+		return nil, nil
+	}
+	managementCache = k8s.NewDiscoveryCache(config.DiscoveryCache.TTL)
+	workloadCache = managementCache
+	if config.CAPIMode.WorkloadClusterAuth.Mode == string(federation.WorkloadClusterAuthModeSSOPassthrough) &&
+		config.CAPIMode.WorkloadClusterAuth.DisableCaching {
+		workloadCache = nil
+	}
+	return managementCache, workloadCache
+}
+
 // parseIntEnv parses an integer from an environment variable value.
 // Returns the parsed int and true if successful, or zero and false if parsing fails.
 // Logs a warning if the value is present but invalid.
@@ -590,10 +603,10 @@ func runServe(config ServeConfig) error {
 	// Create Kubernetes client configuration with structured logging
 	var k8sLogger = logging.NewSlogAdapter(slog.Default())
 
-	var discoveryCache *k8s.DiscoveryCache
-	if config.DiscoveryCache.Enabled {
-		discoveryCache = k8s.NewDiscoveryCache(config.DiscoveryCache.TTL)
+	if err := loadCAPIModeConfig(&config.CAPIMode); err != nil {
+		return fmt.Errorf("failed to load CAPI mode configuration: %w", err)
 	}
+	discoveryCache, workloadDiscoveryCache := configureDiscoveryCaches(config)
 
 	k8sConfig := &k8s.ClientConfig{
 		DiscoveryCache:     discoveryCache,
@@ -655,15 +668,10 @@ func runServe(config ServeConfig) error {
 	serverContextOptions = append(serverContextOptions, server.WithInstrumentationProvider(instrumentationProvider))
 	serverContextOptions = append(serverContextOptions, server.WithNonDestructiveMode(config.NonDestructiveMode))
 	serverContextOptions = append(serverContextOptions, server.WithDryRun(config.DryRun))
-	serverContextOptions = append(serverContextOptions, server.WithDiscoveryCache(discoveryCache))
+	serverContextOptions = append(serverContextOptions, server.WithDiscoveryCache(workloadDiscoveryCache))
 
 	if config.Metrics.Pprof && !config.Metrics.Enabled {
 		slog.Warn("--pprof-enabled has no effect: pprof is served on the metrics server, which is disabled")
-	}
-
-	// Load CAPI mode configuration from environment variables
-	if err := loadCAPIModeConfig(&config.CAPIMode); err != nil {
-		return fmt.Errorf("failed to load CAPI mode configuration: %w", err)
 	}
 
 	// Set in-cluster mode flag

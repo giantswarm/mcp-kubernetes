@@ -3,14 +3,16 @@ package k8s
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"maps"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/rest"
 )
 
@@ -26,6 +28,8 @@ const DefaultDiscoveryCacheTTL = 5 * time.Minute
 // reveals no more than any caller can read; RBAC still decides every read of
 // a resource. The documents are read with the credentials of the caller that
 // finds the cache empty or expired, and only kept when that read succeeds.
+// The cache keeps the documents, never a client: no caller's request is ever
+// sent with another caller's credentials.
 //
 // A nil *DiscoveryCache caches nothing: Client returns the caller's own
 // discovery client.
@@ -96,10 +100,15 @@ func discoveryCacheKey(config *rest.Config) string {
 	return config.Host + "#" + hex.EncodeToString(h.Sum(nil))
 }
 
-// discoverySnapshot is one complete read of an API server's discovery
-// documents.
+// discoverySnapshot is one read of an API server's discovery documents. It
+// holds the documents only, never the client that read them, so a later
+// caller is never served through another caller's credentials.
 type discoverySnapshot struct {
-	client  discovery.CachedDiscoveryInterface
+	groups    []metav1.APIGroup
+	resources map[string]*metav1.APIResourceList
+	// failed holds the group versions the read could not load, with their
+	// errors; they are read again, live, by each caller that asks for them.
+	failed  map[schema.GroupVersion]error
 	fetched time.Time
 }
 
@@ -111,7 +120,8 @@ type discoveryCacheEntry struct {
 }
 
 // current returns the snapshot younger than ttl, reading a new one with
-// delegate when there is none. It returns nil when that read fails.
+// delegate when there is none. It returns nil when that read fails as a
+// whole; a read that loads some group versions and not others is kept.
 func (e *discoveryCacheEntry) current(delegate discovery.DiscoveryInterface, ttl time.Duration) *discoverySnapshot {
 	if s := e.snapshot.Load(); s != nil && time.Since(s.fetched) < ttl {
 		return s
@@ -121,12 +131,29 @@ func (e *discoveryCacheEntry) current(delegate discovery.DiscoveryInterface, ttl
 	if s := e.snapshot.Load(); s != nil && time.Since(s.fetched) < ttl {
 		return s
 	}
-	client := memory.NewMemCacheClient(delegate)
 	fetched := time.Now()
-	if _, err := client.ServerGroups(); err != nil {
+	groups, resources, err := delegate.ServerGroupsAndResources()
+	var partial *discovery.ErrGroupDiscoveryFailed
+	if err != nil && !errors.As(err, &partial) {
 		return nil
 	}
-	s := &discoverySnapshot{client: client, fetched: fetched}
+	s := &discoverySnapshot{
+		resources: make(map[string]*metav1.APIResourceList, len(resources)),
+		fetched:   fetched,
+	}
+	for _, group := range groups {
+		if group != nil {
+			s.groups = append(s.groups, *group.DeepCopy())
+		}
+	}
+	for _, list := range resources {
+		if list != nil {
+			s.resources[list.GroupVersion] = list.DeepCopy()
+		}
+	}
+	if partial != nil {
+		s.failed = maps.Clone(partial.Groups)
+	}
 	e.snapshot.Store(s)
 	return s
 }
@@ -140,21 +167,17 @@ func (e *discoveryCacheEntry) invalidateFetchedBefore(t time.Time) {
 }
 
 // cachedDiscoveryClient serves groups and resources from the shared entry of
-// its API server and everything else from the embedded caller's client.
-// When the documents cannot be read into the cache it falls back to the
-// caller's client, which then reports the failure as an uncached read does.
+// its API server and everything else (server version, OpenAPI) from the
+// embedded caller's client. Whatever the entry cannot answer, because the
+// documents could not be read or a group version is missing from them, is
+// read with the caller's client, as an uncached read would be.
+//
+// Answers are copies: the documents are shared between callers.
 type cachedDiscoveryClient struct {
 	discovery.DiscoveryInterface
 
 	entry *discoveryCacheEntry
 	ttl   time.Duration
-}
-
-func (d *cachedDiscoveryClient) source() discovery.DiscoveryInterface {
-	if s := d.entry.current(d.DiscoveryInterface, d.ttl); s != nil {
-		return s.client
-	}
-	return d.DiscoveryInterface
 }
 
 // invalidateFetchedBefore makes the next read ask the server again unless
@@ -164,21 +187,52 @@ func (d *cachedDiscoveryClient) invalidateFetchedBefore(t time.Time) {
 }
 
 func (d *cachedDiscoveryClient) ServerGroups() (*metav1.APIGroupList, error) {
-	return d.source().ServerGroups()
+	s := d.entry.current(d.DiscoveryInterface, d.ttl)
+	if s == nil {
+		return d.DiscoveryInterface.ServerGroups()
+	}
+	list := &metav1.APIGroupList{Groups: make([]metav1.APIGroup, len(s.groups))}
+	for i := range s.groups {
+		s.groups[i].DeepCopyInto(&list.Groups[i])
+	}
+	return list, nil
 }
 
 func (d *cachedDiscoveryClient) ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error) {
-	return d.source().ServerResourcesForGroupVersion(groupVersion)
+	if s := d.entry.current(d.DiscoveryInterface, d.ttl); s != nil {
+		if list, ok := s.resources[groupVersion]; ok {
+			return list.DeepCopy(), nil
+		}
+	}
+	return d.DiscoveryInterface.ServerResourcesForGroupVersion(groupVersion)
 }
 
 func (d *cachedDiscoveryClient) ServerGroupsAndResources() ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
-	return d.source().ServerGroupsAndResources()
+	s := d.entry.current(d.DiscoveryInterface, d.ttl)
+	if s == nil {
+		return d.DiscoveryInterface.ServerGroupsAndResources()
+	}
+	groups := make([]*metav1.APIGroup, len(s.groups))
+	for i := range s.groups {
+		groups[i] = s.groups[i].DeepCopy()
+	}
+	resources := make([]*metav1.APIResourceList, 0, len(s.resources))
+	for _, list := range s.resources {
+		resources = append(resources, list.DeepCopy())
+	}
+	if len(s.failed) > 0 {
+		return groups, resources, &discovery.ErrGroupDiscoveryFailed{Groups: maps.Clone(s.failed)}
+	}
+	return groups, resources, nil
 }
 
+// ServerPreferredResources builds the preferred lists from ServerGroups and
+// ServerResourcesForGroupVersion, as client-go does for a client without
+// aggregated discovery.
 func (d *cachedDiscoveryClient) ServerPreferredResources() ([]*metav1.APIResourceList, error) {
-	return d.source().ServerPreferredResources()
+	return discovery.ServerPreferredResources(d)
 }
 
 func (d *cachedDiscoveryClient) ServerPreferredNamespacedResources() ([]*metav1.APIResourceList, error) {
-	return d.source().ServerPreferredNamespacedResources()
+	return discovery.ServerPreferredNamespacedResources(d)
 }

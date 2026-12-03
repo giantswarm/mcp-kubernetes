@@ -715,7 +715,7 @@
                             "properties": {
                                 "enabled": {
                                     "type": "boolean",
-                                    "description": "Serve net/http/pprof profiles under /debug/pprof/ on the metrics port. Profiles reveal memory contents and command line; enable only while debugging."
+                                    "description": "Serve net/http/pprof profiles under /debug/pprof/ on the metrics port. Profiles reveal stack traces and command line; enable only while debugging."
                                 }
                             }
                         }

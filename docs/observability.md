@@ -930,16 +930,33 @@ Returns comprehensive health information including CAPI/federation status:
 - `in-cluster`: Running inside a Kubernetes cluster with service account
 - `local`: Running locally with kubeconfig
 
+## Kubernetes API discovery
+
+Resource type resolution reads API discovery documents (the groups and
+resources an API server serves) from a cache shared per API server: the
+documents are the same for every authenticated caller, and RBAC still decides
+every read of a resource. The cache keeps the documents, never a client, so a
+request is always sent with the credentials of the caller making it. The caller
+that finds the cache empty or expired reads the documents with its own
+credentials; a group version that read could not load (an aggregated API that
+is down) is read again, live, by each caller that asks for it.
+
+Documents expire after `--discovery-cache-ttl` (default `5m`), and a type not
+found in them is looked up once more in documents read again. Set
+`--discovery-cache-enabled=false` to read them on every resolution. In
+`sso-passthrough` mode, `WC_DISABLE_CACHING=true` also turns off the
+workload-cluster discovery cache; the management cluster's stays.
+
 ## Profiling
 
 With `--pprof-enabled` (Helm value `mcpKubernetes.metrics.pprof.enabled`) the
 metrics server also serves the `net/http/pprof` profiles under
-`/debug/pprof/`. It is off by default: profiles expose memory contents and the
+`/debug/pprof/`. It is off by default: profiles expose stack traces and the
 command line. The metrics server's write timeout rises to 2 minutes while
 pprof is on, so CPU profiles and traces can run for up to 119 seconds.
 
 ```bash
-kubectl port-forward deploy/mcp-kubernetes 9090:9090
+kubectl --context <context> --namespace <namespace> port-forward deploy/mcp-kubernetes 9090:9090
 go tool pprof http://localhost:9090/debug/pprof/profile?seconds=30
 go tool pprof http://localhost:9090/debug/pprof/heap
 ```

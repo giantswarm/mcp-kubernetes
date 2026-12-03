@@ -265,6 +265,16 @@ func TestMetricsServerHandler_Pprof(t *testing.T) {
 				require.Equal(t, tc.status, rec.Code, path)
 			}
 
+			for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/heap", "/debug/pprof/profile", "/debug/pprof/trace"} {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
+				status := http.StatusNotFound
+				if tc.pprof {
+					status = http.StatusMethodNotAllowed
+				}
+				require.Equal(t, status, rec.Code, path)
+			}
+
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
 			require.Equal(t, http.StatusOK, rec.Code)

@@ -465,7 +465,7 @@ func (m *Metrics) SetCacheSize(ctx context.Context, size int) {
 }
 
 // ClientCacheBearer is the cache label of the management cluster client cache,
-// which holds one client per OAuth bearer token.
+// which holds one client per Kubernetes bearer token.
 const ClientCacheBearer = "bearer"
 
 // ClientCacheMetrics records the mcp_kubernetes_client_cache_* metrics of

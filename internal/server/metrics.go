@@ -50,9 +50,8 @@ type MetricsServerConfig struct {
 	Pprof bool
 }
 
-// MetricsServer serves Prometheus metrics on a dedicated port.
-// This isolates metrics from the main application traffic for security,
-// preventing unauthorized access to operational metrics.
+// MetricsServer serves metrics and optional profiling routes on a dedicated
+// listener. Access control is provided by the surrounding network.
 type MetricsServer struct {
 	httpServer *http.Server
 	addr       string
@@ -116,11 +115,11 @@ func (s *MetricsServer) Handler() http.Handler {
 	})
 
 	if s.pprof {
-		mux.HandleFunc("/debug/pprof/", pprof.Index)
-		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+		mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	}
 
 	return mux

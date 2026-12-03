@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,8 @@ type discoveryServer struct {
 
 	mu        sync.Mutex
 	resources map[string]*metav1.APIResourceList // group version -> resources
+	failing   map[string]bool                    // group versions answered 503
+	callers   []string                           // Authorization header of each request
 }
 
 func newDiscoveryServer(t *testing.T) *discoveryServer {
@@ -59,6 +62,7 @@ func (s *discoveryServer) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.callers = append(s.callers, r.Header.Get("Authorization"))
 
 	var body any
 	switch path := r.URL.Path; path {
@@ -83,6 +87,10 @@ func (s *discoveryServer) serve(w http.ResponseWriter, r *http.Request) {
 		if len(path) > 5 && path[:5] == "/api/" {
 			gv = path[len("/api/"):]
 		}
+		if s.failing[gv] {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		list, ok := s.resources[gv]
 		if !ok {
 			http.NotFound(w, r)
@@ -96,10 +104,30 @@ func (s *discoveryServer) serve(w http.ResponseWriter, r *http.Request) {
 
 func (s *discoveryServer) client(t *testing.T, cache *DiscoveryCache) discovery.DiscoveryInterface {
 	t.Helper()
-	config := &rest.Config{Host: s.URL}
+	return s.clientOf(t, cache, "")
+}
+
+// clientOf is the discovery client of a caller authenticating with token.
+func (s *discoveryServer) clientOf(t *testing.T, cache *DiscoveryCache, token string) discovery.DiscoveryInterface {
+	t.Helper()
+	config := &rest.Config{Host: s.URL, BearerToken: token}
 	delegate, err := discovery.NewDiscoveryClientForConfig(config)
 	require.NoError(t, err)
 	return cache.Client(config, delegate)
+}
+
+// callersSince returns the Authorization headers of the requests after the
+// first n.
+func (s *discoveryServer) callersSince(n int) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.callers[n:])
+}
+
+func (s *discoveryServer) callerCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.callers)
 }
 
 func TestDiscoveryCache_ResolvingTheSameTypeTwiceReadsDiscoveryOnce(t *testing.T) {
@@ -265,4 +293,54 @@ func TestDiscoveryCache_FailedReadIsNotCached(t *testing.T) {
 	_, err = client.ServerGroups()
 	require.True(t, apierrors.IsUnauthorized(err))
 	require.Equal(t, 4, groupReads(fake), "every call tries to fill the cache, then reads with the caller's client")
+}
+
+func TestDiscoveryCache_NeverSendsACallersRequestWithAnotherCallersCredentials(t *testing.T) {
+	server := newDiscoveryServer(t)
+	server.serveGroupVersion(&metav1.APIResourceList{GroupVersion: "metrics.k8s.io/v1beta1", APIResources: []metav1.APIResource{
+		{Name: "pods", SingularName: "", Kind: "PodMetrics", Namespaced: true, Verbs: []string{"get", "list"}},
+	}})
+	server.failing = map[string]bool{"metrics.k8s.io/v1beta1": true}
+	cache := NewDiscoveryCache(0)
+
+	// The first caller fills the cache; one group version fails to load.
+	_, err := server.clientOf(t, cache, "token-a").ServerPreferredResources()
+	var partial *discovery.ErrGroupDiscoveryFailed
+	require.ErrorAs(t, err, &partial)
+
+	// The second caller gets the shared documents, and reads what the cache
+	// lacks with its own credentials only.
+	before := server.callerCount()
+	second := server.clientOf(t, cache, "token-b")
+	_, err = second.ServerResourcesForGroupVersion("apps/v1")
+	require.NoError(t, err)
+	_, err = second.ServerResourcesForGroupVersion("metrics.k8s.io/v1beta1")
+	require.Error(t, err)
+	_, err = second.ServerPreferredResources()
+	require.ErrorAs(t, err, &partial)
+
+	callers := server.callersSince(before)
+	require.NotEmpty(t, callers, "the group version the cache lacks is read again")
+	for _, caller := range callers {
+		require.Equal(t, "Bearer token-b", caller)
+	}
+}
+
+func TestDiscoveryCache_AnswersAreCopies(t *testing.T) {
+	server := newDiscoveryServer(t)
+	client := server.client(t, NewDiscoveryCache(0))
+
+	list, err := client.ServerResourcesForGroupVersion("apps/v1")
+	require.NoError(t, err)
+	list.APIResources[0].Name = "changed"
+	groups, err := client.ServerGroups()
+	require.NoError(t, err)
+	groups.Groups[0].Name = "changed"
+
+	list, err = client.ServerResourcesForGroupVersion("apps/v1")
+	require.NoError(t, err)
+	require.Equal(t, "deployments", list.APIResources[0].Name)
+	groups, err = client.ServerGroups()
+	require.NoError(t, err)
+	require.NotEqual(t, "changed", groups.Groups[0].Name)
 }
