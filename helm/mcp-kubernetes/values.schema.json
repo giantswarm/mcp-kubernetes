@@ -1000,6 +1000,9 @@
                                         },
                                         "url": {
                                             "type": "string"
+                                        },
+                                        "username": {
+                                            "type": "string"
                                         }
                                     }
                                 }

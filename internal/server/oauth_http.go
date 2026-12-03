@@ -127,6 +127,9 @@ type ValkeyStorageConfig struct {
 	// URL is the Valkey server address (e.g., "valkey.namespace.svc:6379")
 	URL string
 
+	// Username is the Valkey ACL user; empty authenticates as default.
+	Username string
+
 	// Password is the optional password for Valkey authentication
 	Password string
 
@@ -418,6 +421,7 @@ func createOAuthServer(config OAuthConfig) (*oauth.Server, storage.TokenStore, e
 		// Configure Valkey storage
 		valkeyConfig := valkey.Config{
 			Address:   config.Storage.Valkey.URL,
+			Username:  config.Storage.Valkey.Username,
 			Password:  config.Storage.Valkey.Password,
 			DB:        config.Storage.Valkey.DB,
 			KeyPrefix: config.Storage.Valkey.KeyPrefix,

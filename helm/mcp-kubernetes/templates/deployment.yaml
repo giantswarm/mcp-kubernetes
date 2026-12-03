@@ -280,6 +280,10 @@ spec:
             - name: VALKEY_KEY_PREFIX
               value: {{ .Values.mcpKubernetes.oauth.storage.valkey.keyPrefix | quote }}
             {{- end }}
+            {{- if .Values.mcpKubernetes.oauth.storage.valkey.username }}
+            - name: VALKEY_USERNAME
+              value: {{ .Values.mcpKubernetes.oauth.storage.valkey.username | quote }}
+            {{- end }}
             {{- if .Values.mcpKubernetes.oauth.storage.valkey.db }}
             - name: VALKEY_DB
               value: {{ .Values.mcpKubernetes.oauth.storage.valkey.db | quote }}

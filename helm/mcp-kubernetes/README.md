@@ -193,6 +193,7 @@ listed caller is no longer admitted.
 | mcpKubernetes.oauth.existingSecretChecksum | string | `""` |  |
 | mcpKubernetes.oauth.storage.type | string | `"memory"` |  |
 | mcpKubernetes.oauth.storage.valkey.url | string | `""` |  |
+| mcpKubernetes.oauth.storage.valkey.username | string | `""` |  |
 | mcpKubernetes.oauth.storage.valkey.password | string | `""` |  |
 | mcpKubernetes.oauth.storage.valkey.tls.enabled | bool | `false` |  |
 | mcpKubernetes.oauth.storage.valkey.keyPrefix | string | `"mcp:"` |  |
