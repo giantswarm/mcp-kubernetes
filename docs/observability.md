@@ -938,11 +938,17 @@ documents are the same for every authenticated caller, and RBAC still decides
 every read of a resource. The cache keeps the documents, never a client, so a
 request is always sent with the credentials of the caller making it. The caller
 that finds the cache empty or expired reads the documents with its own
-credentials; a group version that read could not load (an aggregated API that
-is down) is read again, live, by each caller that asks for it.
+credentials, and callers arriving meanwhile share that read. Any other caller is
+authenticated once by the API server (`GET /api`) before it is served from the
+cache, so credentials the server rejects get the rejection they would get
+without the cache. A group version that the shared read could not load (an
+aggregated API that is down) is read again, live, by each caller that asks for
+it.
 
 Documents expire after `--discovery-cache-ttl` (default `5m`), and a type not
-found in them is looked up once more in documents read again. Set
+found in them is looked up once more in documents read again. A version
+removed from a CRD stays in the documents until they expire, so requests for it
+fail with a 404 for up to the TTL. Set
 `--discovery-cache-enabled=false` to read them on every resolution. In
 `sso-passthrough` mode, `WC_DISABLE_CACHING=true` also turns off the
 workload-cluster discovery cache; the management cluster's stays.

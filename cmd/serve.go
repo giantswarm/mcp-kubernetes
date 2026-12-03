@@ -432,6 +432,9 @@ Downstream OAuth (--downstream-oauth):
 					Pprof:   pprofEnabled,
 				},
 			}
+			if discoveryCacheEnabled && discoveryCacheTTL <= 0 {
+				return fmt.Errorf("--discovery-cache-ttl must be positive, got %s; use --discovery-cache-enabled=false to read discovery on every resolution", discoveryCacheTTL)
+			}
 			return runServe(config)
 		},
 	}

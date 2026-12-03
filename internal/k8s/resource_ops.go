@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -1036,9 +1035,8 @@ func resolveResourceTypeOnce(resourceType, apiGroup string,
 		}
 		list, err := discoveryClient.ServerResourcesForGroupVersion(groupVersion)
 		if err != nil {
-			// A cached client reports a group version it does not hold as
-			// memory.ErrCacheNotFound, a server as 404.
-			if !apierrors.IsNotFound(err) && !errors.Is(err, memory.ErrCacheNotFound) {
+			// A group version the server does not serve answers 404.
+			if !apierrors.IsNotFound(err) {
 				lookupErr, lookupGroupVersion = err, groupVersion
 			}
 			return false

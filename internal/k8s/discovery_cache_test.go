@@ -34,6 +34,9 @@ type discoveryServer struct {
 	resources map[string]*metav1.APIResourceList // group version -> resources
 	failing   map[string]bool                    // group versions answered 503
 	callers   []string                           // Authorization header of each request
+	paths     map[string]int                     // requests per path
+	rejected  string                             // a bearer token answered 401
+	delay     time.Duration                      // how long each request takes
 }
 
 func newDiscoveryServer(t *testing.T) *discoveryServer {
@@ -63,6 +66,21 @@ func (s *discoveryServer) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.callers = append(s.callers, r.Header.Get("Authorization"))
+	if s.paths == nil {
+		s.paths = map[string]int{}
+	}
+	s.paths[r.URL.Path]++
+	if s.delay > 0 {
+		s.mu.Unlock()
+		time.Sleep(s.delay)
+		s.mu.Lock()
+	}
+	if s.rejected != "" && r.Header.Get("Authorization") == "Bearer "+s.rejected {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(&metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Reason: metav1.StatusReasonUnauthorized, Code: http.StatusUnauthorized, Message: "Unauthorized"})
+		return
+	}
 
 	var body any
 	switch path := r.URL.Path; path {
@@ -145,7 +163,11 @@ func TestDiscoveryCache_ResolvingTheSameTypeTwiceReadsDiscoveryOnce(t *testing.T
 	gvr, _, err = resolveResourceTypeShared("deploy", "", server.client(t, cache))
 	require.NoError(t, err)
 	require.Equal(t, "deployments", gvr.Resource)
-	require.Equal(t, afterFirst, server.requests.Load(), "the second resolution must not ask the API server")
+	require.Equal(t, afterFirst+1, server.requests.Load(), "the second caller only authenticates, with one /api request")
+	server.mu.Lock()
+	require.Equal(t, 2, server.paths["/api"])
+	require.Equal(t, 1, server.paths["/apis"], "the documents are read once")
+	server.mu.Unlock()
 }
 
 func TestDiscoveryCache_QualifiedTypeResolvesFromTheCache(t *testing.T) {
@@ -318,6 +340,8 @@ func TestDiscoveryCache_NeverSendsACallersRequestWithAnotherCallersCredentials(t
 	require.Error(t, err)
 	_, err = second.ServerPreferredResources()
 	require.ErrorAs(t, err, &partial)
+	_, _, err = second.ServerGroupsAndResources()
+	require.ErrorAs(t, err, &partial)
 
 	callers := server.callersSince(before)
 	require.NotEmpty(t, callers, "the group version the cache lacks is read again")
@@ -343,4 +367,55 @@ func TestDiscoveryCache_AnswersAreCopies(t *testing.T) {
 	groups, err = client.ServerGroups()
 	require.NoError(t, err)
 	require.NotEqual(t, "changed", groups.Groups[0].Name)
+}
+
+func TestDiscoveryCache_ACallerTheServerRejectsGetsTheRejection(t *testing.T) {
+	server := newDiscoveryServer(t)
+	server.rejected = "expired"
+	cache := NewDiscoveryCache(0)
+
+	_, err := server.clientOf(t, cache, "valid").ServerPreferredResources()
+	require.NoError(t, err)
+
+	// Without the cache the server would reject this caller; with it, too.
+	rejected := server.clientOf(t, cache, "expired")
+	_, err = rejected.ServerPreferredResources()
+	require.True(t, apierrors.IsUnauthorized(err), "got %v", err)
+	_, err = rejected.ServerResourcesForGroupVersion("apps/v1")
+	require.True(t, apierrors.IsUnauthorized(err), "got %v", err)
+}
+
+func TestDiscoveryCache_AcceptedCallerIsAuthenticatedOnce(t *testing.T) {
+	server := newDiscoveryServer(t)
+	cache := NewDiscoveryCache(0)
+	_, err := server.clientOf(t, cache, "first").ServerGroups()
+	require.NoError(t, err)
+
+	second := server.clientOf(t, cache, "second")
+	before := server.callerCount()
+	for range 3 {
+		_, err = second.ServerResourcesForGroupVersion("apps/v1")
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"Bearer second"}, server.callersSince(before), "one /api request authenticates the caller")
+}
+
+func TestDiscoveryCache_ConcurrentCallersShareOneRefresh(t *testing.T) {
+	server := newDiscoveryServer(t)
+	server.delay = 50 * time.Millisecond
+	cache := NewDiscoveryCache(0)
+	client := server.client(t, cache)
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := client.ServerGroups()
+			require.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	require.Equal(t, 1, server.paths["/apis"], "one refresh read the groups")
 }

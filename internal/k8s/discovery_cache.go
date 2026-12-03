@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
@@ -26,15 +28,20 @@ const DefaultDiscoveryCacheTTL = 5 * time.Minute
 // Discovery documents are the same for every authenticated caller: the
 // system:discovery ClusterRole is bound to system:authenticated. Sharing them
 // reveals no more than any caller can read; RBAC still decides every read of
-// a resource. The documents are read with the credentials of the caller that
-// finds the cache empty or expired, and only kept when that read succeeds.
-// The cache keeps the documents, never a client: no caller's request is ever
-// sent with another caller's credentials.
+// a resource. The cache keeps the documents, never a client: a refresh is read
+// with the credentials of the caller that finds the cache empty or expired,
+// and a caller served from documents another caller read is first
+// authenticated by the API server once, with its own credentials. No caller's
+// request is ever sent with another caller's credentials.
 //
 // A nil *DiscoveryCache caches nothing: Client returns the caller's own
 // discovery client.
 type DiscoveryCache struct {
 	ttl time.Duration
+
+	// reads shares one refresh per API server between the callers that find
+	// its documents empty or expired at the same time.
+	reads singleflight.Group
 
 	mu      sync.Mutex
 	entries map[string]*discoveryCacheEntry
@@ -58,13 +65,14 @@ func (c *DiscoveryCache) Client(config *rest.Config, delegate discovery.Discover
 	}
 	return &cachedDiscoveryClient{
 		DiscoveryInterface: delegate,
-		entry:              c.entry(discoveryCacheKey(config)),
-		ttl:                c.ttl,
+		cache:              c,
+		key:                discoveryCacheKey(config),
 	}
 }
 
 // entry returns the entry of key, creating it and dropping expired entries
-// of servers no longer asked about.
+// of servers no longer asked about. Clients look their entry up on every
+// read, so a dropped entry is never used again.
 func (c *DiscoveryCache) entry(key string) *discoveryCacheEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -101,61 +109,25 @@ func discoveryCacheKey(config *rest.Config) string {
 }
 
 // discoverySnapshot is one read of an API server's discovery documents. It
-// holds the documents only, never the client that read them, so a later
-// caller is never served through another caller's credentials.
+// holds the documents only, never the client that read them.
 type discoverySnapshot struct {
 	groups    []metav1.APIGroup
 	resources map[string]*metav1.APIResourceList
 	// failed holds the group versions the read could not load, with their
-	// errors; they are read again, live, by each caller that asks for them.
+	// errors; each caller that asks for one reads it again with its own client.
 	failed  map[schema.GroupVersion]error
 	fetched time.Time
 }
 
 type discoveryCacheEntry struct {
-	// refresh serialises the reads of one server, so that concurrent callers
-	// finding the cache empty read the documents once.
-	refresh  sync.Mutex
 	snapshot atomic.Pointer[discoverySnapshot]
 }
 
-// current returns the snapshot younger than ttl, reading a new one with
-// delegate when there is none. It returns nil when that read fails as a
-// whole; a read that loads some group versions and not others is kept.
-func (e *discoveryCacheEntry) current(delegate discovery.DiscoveryInterface, ttl time.Duration) *discoverySnapshot {
+func (e *discoveryCacheEntry) fresh(ttl time.Duration) *discoverySnapshot {
 	if s := e.snapshot.Load(); s != nil && time.Since(s.fetched) < ttl {
 		return s
 	}
-	e.refresh.Lock()
-	defer e.refresh.Unlock()
-	if s := e.snapshot.Load(); s != nil && time.Since(s.fetched) < ttl {
-		return s
-	}
-	fetched := time.Now()
-	groups, resources, err := delegate.ServerGroupsAndResources()
-	var partial *discovery.ErrGroupDiscoveryFailed
-	if err != nil && !errors.As(err, &partial) {
-		return nil
-	}
-	s := &discoverySnapshot{
-		resources: make(map[string]*metav1.APIResourceList, len(resources)),
-		fetched:   fetched,
-	}
-	for _, group := range groups {
-		if group != nil {
-			s.groups = append(s.groups, *group.DeepCopy())
-		}
-	}
-	for _, list := range resources {
-		if list != nil {
-			s.resources[list.GroupVersion] = list.DeepCopy()
-		}
-	}
-	if partial != nil {
-		s.failed = maps.Clone(partial.Groups)
-	}
-	e.snapshot.Store(s)
-	return s
+	return nil
 }
 
 // invalidateFetchedBefore drops the snapshot when it was read before t, so
@@ -164,6 +136,57 @@ func (e *discoveryCacheEntry) invalidateFetchedBefore(t time.Time) {
 	if s := e.snapshot.Load(); s != nil && !s.fetched.After(t) {
 		e.snapshot.CompareAndSwap(s, nil)
 	}
+}
+
+// refreshResult is what one shared refresh gives its waiters.
+type refreshResult struct {
+	snapshot *discoverySnapshot
+	// reader is the client whose credentials read the snapshot, nil when it
+	// was already fresh.
+	reader *cachedDiscoveryClient
+}
+
+// snapshot returns the fresh snapshot of key, reading one with reader when
+// there is none. Callers arriving during a read share it; when it fails as a
+// whole, every one of them gets no snapshot and reads live, in parallel, with
+// its own client. A read that loads some group versions and not others is
+// kept.
+func (c *DiscoveryCache) snapshot(key string, reader *cachedDiscoveryClient) refreshResult {
+	e := c.entry(key)
+	if s := e.fresh(c.ttl); s != nil {
+		return refreshResult{snapshot: s}
+	}
+	v, _, _ := c.reads.Do(key, func() (any, error) {
+		if s := e.fresh(c.ttl); s != nil {
+			return refreshResult{snapshot: s}, nil
+		}
+		fetched := time.Now()
+		groups, resources, err := reader.DiscoveryInterface.ServerGroupsAndResources()
+		var partial *discovery.ErrGroupDiscoveryFailed
+		if err != nil && !errors.As(err, &partial) {
+			return refreshResult{}, nil
+		}
+		s := &discoverySnapshot{
+			resources: make(map[string]*metav1.APIResourceList, len(resources)),
+			fetched:   fetched,
+		}
+		for _, group := range groups {
+			if group != nil {
+				s.groups = append(s.groups, *group.DeepCopy())
+			}
+		}
+		for _, list := range resources {
+			if list != nil {
+				s.resources[list.GroupVersion] = list.DeepCopy()
+			}
+		}
+		if partial != nil {
+			s.failed = maps.Clone(partial.Groups)
+		}
+		e.snapshot.Store(s)
+		return refreshResult{snapshot: s, reader: reader}, nil
+	})
+	return v.(refreshResult)
 }
 
 // cachedDiscoveryClient serves groups and resources from the shared entry of
@@ -176,18 +199,63 @@ func (e *discoveryCacheEntry) invalidateFetchedBefore(t time.Time) {
 type cachedDiscoveryClient struct {
 	discovery.DiscoveryInterface
 
-	entry *discoveryCacheEntry
-	ttl   time.Duration
+	cache *DiscoveryCache
+	key   string
+
+	// authenticated is set once the API server has accepted this client's
+	// credentials, by a refresh it read or by authenticate.
+	authenticated atomic.Bool
+}
+
+// source returns the documents to answer from, or nil to read live. Before
+// serving documents another caller read, it has the API server authenticate
+// this caller once, so a caller whose credentials the server rejects gets
+// that rejection, as it would without the cache.
+func (d *cachedDiscoveryClient) source() (*discoverySnapshot, error) {
+	result := d.cache.snapshot(d.key, d)
+	if result.snapshot == nil {
+		return nil, nil
+	}
+	if result.reader == d {
+		d.authenticated.Store(true)
+	}
+	if err := d.authenticate(); err != nil {
+		return nil, err
+	}
+	return result.snapshot, nil
+}
+
+// authenticate asks the API server for the core group's versions (`/api`),
+// which system:discovery grants to every authenticated caller, with this
+// client's credentials. Only a success is remembered.
+func (d *cachedDiscoveryClient) authenticate() error {
+	if d.authenticated.Load() {
+		return nil
+	}
+	var err error
+	if restClient := d.RESTClient(); restClient != nil {
+		err = restClient.Get().AbsPath("/api").Do(context.Background()).Error()
+	} else {
+		_, err = d.DiscoveryInterface.ServerGroups()
+	}
+	if err != nil {
+		return err
+	}
+	d.authenticated.Store(true)
+	return nil
 }
 
 // invalidateFetchedBefore makes the next read ask the server again unless
 // the documents were read since t.
 func (d *cachedDiscoveryClient) invalidateFetchedBefore(t time.Time) {
-	d.entry.invalidateFetchedBefore(t)
+	d.cache.entry(d.key).invalidateFetchedBefore(t)
 }
 
 func (d *cachedDiscoveryClient) ServerGroups() (*metav1.APIGroupList, error) {
-	s := d.entry.current(d.DiscoveryInterface, d.ttl)
+	s, err := d.source()
+	if err != nil {
+		return nil, err
+	}
 	if s == nil {
 		return d.DiscoveryInterface.ServerGroups()
 	}
@@ -199,7 +267,11 @@ func (d *cachedDiscoveryClient) ServerGroups() (*metav1.APIGroupList, error) {
 }
 
 func (d *cachedDiscoveryClient) ServerResourcesForGroupVersion(groupVersion string) (*metav1.APIResourceList, error) {
-	if s := d.entry.current(d.DiscoveryInterface, d.ttl); s != nil {
+	s, err := d.source()
+	if err != nil {
+		return nil, err
+	}
+	if s != nil {
 		if list, ok := s.resources[groupVersion]; ok {
 			return list.DeepCopy(), nil
 		}
@@ -207,21 +279,42 @@ func (d *cachedDiscoveryClient) ServerResourcesForGroupVersion(groupVersion stri
 	return d.DiscoveryInterface.ServerResourcesForGroupVersion(groupVersion)
 }
 
+// ServerGroupsAndResources answers in the server's group order. A group
+// version the shared read could not load is read again with this caller's
+// client; those still failing are reported as ErrGroupDiscoveryFailed, as
+// client-go does.
 func (d *cachedDiscoveryClient) ServerGroupsAndResources() ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
-	s := d.entry.current(d.DiscoveryInterface, d.ttl)
+	s, err := d.source()
+	if err != nil {
+		return nil, nil, err
+	}
 	if s == nil {
 		return d.DiscoveryInterface.ServerGroupsAndResources()
 	}
 	groups := make([]*metav1.APIGroup, len(s.groups))
+	var resources []*metav1.APIResourceList
+	failed := map[schema.GroupVersion]error{}
 	for i := range s.groups {
 		groups[i] = s.groups[i].DeepCopy()
+		for _, version := range s.groups[i].Versions {
+			if list, ok := s.resources[version.GroupVersion]; ok {
+				resources = append(resources, list.DeepCopy())
+				continue
+			}
+			gv := schema.GroupVersion{Group: s.groups[i].Name, Version: version.Version}
+			if _, ok := s.failed[gv]; !ok {
+				continue
+			}
+			list, err := d.DiscoveryInterface.ServerResourcesForGroupVersion(version.GroupVersion)
+			if err != nil {
+				failed[gv] = err
+				continue
+			}
+			resources = append(resources, list)
+		}
 	}
-	resources := make([]*metav1.APIResourceList, 0, len(s.resources))
-	for _, list := range s.resources {
-		resources = append(resources, list.DeepCopy())
-	}
-	if len(s.failed) > 0 {
-		return groups, resources, &discovery.ErrGroupDiscoveryFailed{Groups: maps.Clone(s.failed)}
+	if len(failed) > 0 {
+		return groups, resources, &discovery.ErrGroupDiscoveryFailed{Groups: failed}
 	}
 	return groups, resources, nil
 }
