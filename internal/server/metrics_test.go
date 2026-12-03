@@ -4,9 +4,12 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/instrumentation"
 )
@@ -237,4 +240,44 @@ func createDisabledTestProvider(t *testing.T) *instrumentation.Provider {
 		t.Fatalf("Failed to create disabled test provider: %v", err)
 	}
 	return provider
+}
+
+func TestMetricsServerHandler_Pprof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pprof  bool
+		status int
+	}{
+		{name: "off by default", pprof: false, status: http.StatusNotFound},
+		{name: "enabled", pprof: true, status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metricsServer, err := NewMetricsServer(MetricsServerConfig{
+				InstrumentationProvider: createTestProvider(t),
+				Pprof:                   tc.pprof,
+			})
+			require.NoError(t, err)
+			handler := metricsServer.Handler()
+
+			for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/heap"} {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+				require.Equal(t, tc.status, rec.Code, path)
+			}
+
+			for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/heap", "/debug/pprof/profile", "/debug/pprof/trace"} {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
+				status := http.StatusNotFound
+				if tc.pprof {
+					status = http.StatusMethodNotAllowed
+				}
+				require.Equal(t, status, rec.Code, path)
+			}
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+		})
+	}
 }

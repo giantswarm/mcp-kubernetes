@@ -32,6 +32,8 @@ const DefaultClientCacheMaxEntries = 100
 
 // CacheMetricsCallback is an interface for recording cache metrics.
 // This allows the cache to report metrics without depending on the instrumentation package.
+// Callbacks must return promptly and must not call methods on the cache.
+// Eviction and size callbacks run under its lock, in mutation order.
 type CacheMetricsCallback interface {
 	// OnCacheHit is called when a cache hit occurs.
 	OnCacheHit()
@@ -52,7 +54,7 @@ type clientCacheEntry struct {
 }
 
 // clientCache provides thread-safe caching of Kubernetes clients by token hash.
-// This avoids creating new clients for every request when using OAuth passthrough.
+// This avoids creating new clients for every request when using Kubernetes bearer authentication.
 //
 // The cache implements LRU (Least Recently Used) eviction when maxEntries is reached,
 // ensuring bounded memory usage in high-traffic scenarios.
@@ -213,8 +215,7 @@ func (c *clientCache) removeElementLocked(elem *list.Element, reason string) {
 
 	// Record eviction metric (do this before reporting size change)
 	if c.metrics != nil {
-		// Use goroutine to avoid holding lock during callback
-		go c.metrics.OnCacheEviction(reason)
+		c.metrics.OnCacheEviction(reason)
 	}
 
 	c.reportSizeChangeLocked()
@@ -225,21 +226,21 @@ func (c *clientCache) removeElementLocked(elem *list.Element, reason string) {
 func (c *clientCache) reportSizeChangeLocked() {
 	if c.metrics != nil {
 		size := len(c.entries)
-		go c.metrics.OnCacheSizeChange(size)
+		c.metrics.OnCacheSizeChange(size)
 	}
 }
 
 // recordHit records a cache hit metric.
 func (c *clientCache) recordHit() {
 	if c.metrics != nil {
-		go c.metrics.OnCacheHit()
+		c.metrics.OnCacheHit()
 	}
 }
 
 // recordMiss records a cache miss metric.
 func (c *clientCache) recordMiss() {
 	if c.metrics != nil {
-		go c.metrics.OnCacheMiss()
+		c.metrics.OnCacheMiss()
 	}
 }
 

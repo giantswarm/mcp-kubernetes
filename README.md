@@ -208,6 +208,8 @@ The `sse` transport authenticates with the bearer token only.
 # Performance tuning
 --qps-limit 20.0     # QPS limit for Kubernetes API calls
 --burst-limit 30     # Burst limit for Kubernetes API calls
+--discovery-cache-enabled      # Share API discovery documents per API server (default: true)
+--discovery-cache-ttl 5m       # Age at which cached discovery documents are read again
 
 # Authentication
 --in-cluster                   # Use in-cluster authentication instead of kubeconfig
@@ -220,6 +222,7 @@ The `sse` transport authenticates with the bearer token only.
 
 # Debugging
 --debug              # Enable debug logging
+--pprof-enabled      # Serve /debug/pprof/ on the metrics server (default: false)
 
 # Transport-specific options
 --transport string            # Transport type: stdio or streamable-http

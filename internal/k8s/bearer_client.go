@@ -44,6 +44,8 @@ type bearerTokenClient struct {
 	burstLimit           int
 	timeout              time.Duration
 
+	discoveryCache *DiscoveryCache
+
 	// Debug settings
 	debugMode bool
 	logger    Logger
@@ -69,6 +71,8 @@ type BearerTokenClientFactory struct {
 
 	// Client cache for reusing clients across requests with the same token
 	cache *clientCache
+
+	discoveryCache *DiscoveryCache
 }
 
 // NewBearerTokenClientFactory creates a new factory for bearer token clients.
@@ -118,6 +122,7 @@ func NewBearerTokenClientFactory(config *ClientConfig) (*BearerTokenClientFactor
 		debugMode:            config.DebugMode,
 		logger:               config.Logger,
 		cache:                newClientCacheWithConfig(cacheConfig),
+		discoveryCache:       config.DiscoveryCache,
 	}, nil
 }
 
@@ -159,6 +164,7 @@ func (f *BearerTokenClientFactory) CreateBearerTokenClient(bearerToken string) (
 		qpsLimit:             f.qpsLimit,
 		burstLimit:           f.burstLimit,
 		timeout:              f.timeout,
+		discoveryCache:       f.discoveryCache,
 		debugMode:            f.debugMode,
 		logger:               f.logger,
 	}
@@ -235,7 +241,7 @@ func (c *bearerTokenClient) getDiscoveryClient() (discovery.DiscoveryInterface, 
 		if err != nil {
 			return nil, fmt.Errorf("failed to create discovery client: %w", err)
 		}
-		return discoveryClient, nil
+		return c.discoveryCache.Client(config, discoveryClient), nil
 	})
 }
 
@@ -364,7 +370,6 @@ func (c *bearerTokenClient) Get(ctx context.Context, kubeContext, namespace, res
 	}
 
 	// Use discovery for resource resolution and scope determination.
-	// The discovery client caches results for performance.
 	discoveryClient, err := c.getDiscoveryClient()
 	if err != nil {
 		return nil, err
@@ -391,7 +396,6 @@ func (c *bearerTokenClient) List(ctx context.Context, kubeContext, namespace, re
 	c.debugLog("acquired dynamic client", "elapsed", time.Since(listStart))
 
 	// Use discovery for resource resolution and scope determination.
-	// The discovery client caches results for performance.
 	discoveryClient, err := c.getDiscoveryClient()
 	if err != nil {
 		return nil, err
@@ -501,7 +505,6 @@ func (c *bearerTokenClient) Delete(ctx context.Context, kubeContext, namespace, 
 	}
 
 	// Use discovery for resource resolution and scope determination.
-	// The discovery client caches results for performance.
 	discoveryClient, err := c.getDiscoveryClient()
 	if err != nil {
 		return nil, err
@@ -528,7 +531,6 @@ func (c *bearerTokenClient) Patch(ctx context.Context, kubeContext, namespace, r
 	}
 
 	// Use discovery for resource resolution and scope determination.
-	// The discovery client caches results for performance.
 	discoveryClient, err := c.getDiscoveryClient()
 	if err != nil {
 		return nil, err
@@ -555,7 +557,6 @@ func (c *bearerTokenClient) Scale(ctx context.Context, kubeContext, namespace, r
 	}
 
 	// Use discovery for resource resolution and scope determination.
-	// The discovery client caches results for performance.
 	discoveryClient, err := c.getDiscoveryClient()
 	if err != nil {
 		return nil, err

@@ -59,6 +59,14 @@ spec:
             - serve
             - --transport=streamable-http
             - --debug={{ .Values.mcpKubernetes.debug | default false }}
+            {{- with .Values.mcpKubernetes.kubernetes.discoveryCache }}
+            {{- if not .enabled }}
+            - --discovery-cache-enabled=false
+            {{- end }}
+            {{- if .ttl }}
+            - --discovery-cache-ttl={{ .ttl }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.mcpKubernetes.kubernetes.inCluster }}
             - --in-cluster=true
             {{- end }}
@@ -124,6 +132,9 @@ spec:
             {{- if and .Values.mcpKubernetes.instrumentation.enabled .Values.mcpKubernetes.metrics.enabled }}
             - --metrics-enabled=true
             - --metrics-addr=:{{ .Values.mcpKubernetes.metrics.port }}
+            {{- if .Values.mcpKubernetes.metrics.pprof.enabled }}
+            - --pprof-enabled=true
+            {{- end }}
             {{- else }}
             - --metrics-enabled=false
             {{- end }}

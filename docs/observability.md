@@ -430,23 +430,32 @@ sum(rate(mcp_kubernetes_wc_auth_total{auth_mode="sso-passthrough", result="succe
 rate(mcp_kubernetes_wc_auth_total{auth_mode="sso-passthrough", result=~"token.*"}[5m])
 ```
 
+The `mcp_kubernetes_client_cache_*` metrics report two caches. The workload
+cluster client cache (CAPI mode) records series without a `cache` label. The
+management cluster client cache of `--downstream-oauth`, one client per OAuth
+bearer token, records series with `cache="bearer"`. Both caches take their TTL
+and size from `CLIENT_CACHE_TTL` and `CLIENT_CACHE_MAX_ENTRIES`.
+
 #### `mcp_kubernetes_client_cache_hits_total`
 Counter of client cache hits.
 
 **Labels:**
-- `cluster`: Cluster name (may have high cardinality)
+- `cluster`: Cluster name (may have high cardinality; workload cluster cache only)
+- `cache`: `bearer` for the bearer token client cache
 
 #### `mcp_kubernetes_client_cache_misses_total`
 Counter of client cache misses.
 
 **Labels:**
-- `cluster`: Cluster name (may have high cardinality)
+- `cluster`: Cluster name (may have high cardinality; workload cluster cache only)
+- `cache`: `bearer` for the bearer token client cache
 
 #### `mcp_kubernetes_client_cache_evictions_total`
 Counter of client cache evictions.
 
 **Labels:**
 - `reason`: Eviction reason (expired, lru, manual)
+- `cache`: `bearer` for the bearer token client cache
 
 **Example:**
 ```promql
@@ -456,6 +465,9 @@ sum by (reason) (rate(mcp_kubernetes_client_cache_evictions_total[5m]))
 
 #### `mcp_kubernetes_client_cache_entries`
 Gauge of current entries in the client cache.
+
+**Labels:**
+- `cache`: `bearer` for the bearer token client cache
 
 **Example:**
 ```promql
@@ -917,6 +929,43 @@ Returns comprehensive health information including CAPI/federation status:
 - `capi`: Federation mode with CAPI cluster management
 - `in-cluster`: Running inside a Kubernetes cluster with service account
 - `local`: Running locally with kubeconfig
+
+## Kubernetes API discovery
+
+Resource type resolution reads API discovery documents (the groups and
+resources an API server serves) from a cache shared per API server: the
+documents are the same for every authenticated caller, and RBAC still decides
+every read of a resource. The cache keeps the documents, never a client, so a
+request is always sent with the credentials of the caller making it. The caller
+that finds the cache empty or expired reads the documents with its own
+credentials, and callers arriving meanwhile share that read. Any other caller is
+authenticated once by the API server (`GET /api`) before it is served from the
+cache, so credentials the server rejects get the rejection they would get
+without the cache. A group version that the shared read could not load (an
+aggregated API that is down) is read again, live, by each caller that asks for
+it.
+
+Documents expire after `--discovery-cache-ttl` (default `5m`), and a type not
+found in them is looked up once more in documents read again. A version
+removed from a CRD stays in the documents until they expire, so requests for it
+fail with a 404 for up to the TTL. Set
+`--discovery-cache-enabled=false` to read them on every resolution. In
+`sso-passthrough` mode, `WC_DISABLE_CACHING=true` also turns off the
+workload-cluster discovery cache; the management cluster's stays.
+
+## Profiling
+
+With `--pprof-enabled` (Helm value `mcpKubernetes.metrics.pprof.enabled`) the
+metrics server also serves the `net/http/pprof` profiles under
+`/debug/pprof/`. It is off by default: profiles expose stack traces and the
+command line. The metrics server's write timeout rises to 2 minutes while
+pprof is on, so CPU profiles and traces can run for up to 119 seconds.
+
+```bash
+kubectl --context <context> --namespace <namespace> port-forward deploy/mcp-kubernetes 9090:9090
+go tool pprof http://localhost:9090/debug/pprof/profile?seconds=30
+go tool pprof http://localhost:9090/debug/pprof/heap
+```
 
 ## Cardinality Management
 

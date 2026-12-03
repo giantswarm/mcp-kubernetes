@@ -69,6 +69,37 @@ func parseDurationEnv(value, envName string) (time.Duration, bool) {
 	return d, true
 }
 
+// applyBearerClientCacheConfig sets the TTL and size of the bearer token
+// client cache from CLIENT_CACHE_TTL and CLIENT_CACHE_MAX_ENTRIES, the
+// settings of the workload cluster client cache. Unset values keep the
+// defaults of k8s.NewBearerTokenClientFactory.
+func applyBearerClientCacheConfig(k8sConfig *k8s.ClientConfig, capi CAPIModeConfig) error {
+	if capi.CacheTTL != "" {
+		ttl, err := time.ParseDuration(capi.CacheTTL)
+		if err != nil {
+			return fmt.Errorf("invalid CLIENT_CACHE_TTL: %w", err)
+		}
+		k8sConfig.CacheTTL = ttl
+	}
+	if capi.CacheMaxEntries > 0 {
+		k8sConfig.CacheMaxEntries = capi.CacheMaxEntries
+	}
+	return nil
+}
+
+func configureDiscoveryCaches(config ServeConfig) (managementCache, workloadCache *k8s.DiscoveryCache) {
+	if !config.DiscoveryCache.Enabled {
+		return nil, nil
+	}
+	managementCache = k8s.NewDiscoveryCache(config.DiscoveryCache.TTL)
+	workloadCache = managementCache
+	if config.CAPIMode.WorkloadClusterAuth.Mode == string(federation.WorkloadClusterAuthModeSSOPassthrough) &&
+		config.CAPIMode.WorkloadClusterAuth.DisableCaching {
+		workloadCache = nil
+	}
+	return managementCache, workloadCache
+}
+
 // parseIntEnv parses an integer from an environment variable value.
 // Returns the parsed int and true if successful, or zero and false if parsing fails.
 // Logs a warning if the value is present but invalid.
@@ -143,6 +174,10 @@ func newServeCmd() *cobra.Command {
 		debugMode          bool
 		inCluster          bool
 
+		// Discovery cache options
+		discoveryCacheEnabled bool
+		discoveryCacheTTL     time.Duration
+
 		// Transport options
 		transport       string
 		httpAddr        string
@@ -154,6 +189,7 @@ func newServeCmd() *cobra.Command {
 		// Metrics server options
 		metricsEnabled bool
 		metricsAddr    string
+		pprofEnabled   bool
 
 		// OAuth options
 		enableOAuth                        bool
@@ -348,7 +384,11 @@ Downstream OAuth (--downstream-oauth):
 				BurstLimit:         burstLimit,
 				DebugMode:          debugMode,
 				InCluster:          inCluster,
-				AuthToken:          os.Getenv(authTokenEnv),
+				DiscoveryCache: DiscoveryCacheServeConfig{
+					Enabled: discoveryCacheEnabled,
+					TTL:     discoveryCacheTTL,
+				},
+				AuthToken: os.Getenv(authTokenEnv),
 				OAuth: OAuthServeConfig{
 					Enabled:                            enableOAuth,
 					BaseURL:                            oauthBaseURL,
@@ -391,7 +431,11 @@ Downstream OAuth (--downstream-oauth):
 				Metrics: MetricsServeConfig{
 					Enabled: metricsEnabled,
 					Addr:    metricsAddr,
+					Pprof:   pprofEnabled,
 				},
+			}
+			if discoveryCacheEnabled && discoveryCacheTTL <= 0 {
+				return fmt.Errorf("--discovery-cache-ttl must be positive, got %s; use --discovery-cache-enabled=false to read discovery on every resolution", discoveryCacheTTL)
 			}
 			return runServe(config)
 		},
@@ -404,6 +448,8 @@ Downstream OAuth (--downstream-oauth):
 	cmd.Flags().IntVar(&burstLimit, "burst-limit", 30, "Burst limit for Kubernetes API calls (default: 30)")
 	cmd.Flags().BoolVar(&debugMode, "debug", false, "Enable debug logging (default: false)")
 	cmd.Flags().BoolVar(&inCluster, "in-cluster", false, "Use in-cluster authentication (service account token) instead of kubeconfig (default: false)")
+	cmd.Flags().BoolVar(&discoveryCacheEnabled, "discovery-cache-enabled", true, "Share API discovery documents per API server between requests; false reads them from the API server on every resource type resolution (default: true)")
+	cmd.Flags().DurationVar(&discoveryCacheTTL, "discovery-cache-ttl", k8s.DefaultDiscoveryCacheTTL, "How long cached API discovery documents are used before they are read again (default: 5m)")
 
 	// Transport flags
 	cmd.Flags().StringVar(&transport, "transport", transportStdio, "Transport type: stdio, sse, or streamable-http")
@@ -416,6 +462,7 @@ Downstream OAuth (--downstream-oauth):
 	// Metrics server flags
 	cmd.Flags().BoolVar(&metricsEnabled, "metrics-enabled", true, "Enable dedicated metrics server (default: true)")
 	cmd.Flags().StringVar(&metricsAddr, "metrics-addr", ":9090", "Metrics server address (default: :9090)")
+	cmd.Flags().BoolVar(&pprofEnabled, "pprof-enabled", false, "Serve net/http/pprof profiles under /debug/pprof/ on the metrics server (default: false)")
 
 	// OAuth flags
 	cmd.Flags().BoolVar(&enableOAuth, "enable-oauth", false, "Enable OAuth 2.1 authentication (for HTTP transports)")
@@ -562,7 +609,13 @@ func runServe(config ServeConfig) error {
 	// Create Kubernetes client configuration with structured logging
 	var k8sLogger = logging.NewSlogAdapter(slog.Default())
 
+	if err := loadCAPIModeConfig(&config.CAPIMode); err != nil {
+		return fmt.Errorf("failed to load CAPI mode configuration: %w", err)
+	}
+	discoveryCache, workloadDiscoveryCache := configureDiscoveryCaches(config)
+
 	k8sConfig := &k8s.ClientConfig{
+		DiscoveryCache:     discoveryCache,
 		NonDestructiveMode: config.NonDestructiveMode,
 		DryRun:             config.DryRun,
 		QPSLimit:           config.QPSLimit,
@@ -621,6 +674,11 @@ func runServe(config ServeConfig) error {
 	serverContextOptions = append(serverContextOptions, server.WithInstrumentationProvider(instrumentationProvider))
 	serverContextOptions = append(serverContextOptions, server.WithNonDestructiveMode(config.NonDestructiveMode))
 	serverContextOptions = append(serverContextOptions, server.WithDryRun(config.DryRun))
+	serverContextOptions = append(serverContextOptions, server.WithDiscoveryCache(workloadDiscoveryCache))
+
+	if config.Metrics.Pprof && !config.Metrics.Enabled {
+		slog.Warn("--pprof-enabled has no effect: pprof is served on the metrics server, which is disabled")
+	}
 
 	// Set in-cluster mode flag
 	if config.InCluster {
@@ -629,6 +687,12 @@ func runServe(config ServeConfig) error {
 
 	// Create client factory for downstream OAuth if enabled
 	if config.DownstreamOAuth {
+		if err := applyBearerClientCacheConfig(k8sConfig, config.CAPIMode); err != nil {
+			return err
+		}
+		if instrumentationProvider.Enabled() {
+			k8sConfig.CacheMetrics = instrumentationProvider.Metrics().ClientCache(instrumentation.ClientCacheBearer)
+		}
 		clientFactory, err := k8s.NewBearerTokenClientFactory(k8sConfig)
 		if err != nil {
 			return fmt.Errorf("failed to create bearer token client factory: %w", err)
@@ -643,11 +707,6 @@ func runServe(config ServeConfig) error {
 
 		slog.Info("downstream OAuth enabled: requests without valid tokens will fail",
 			"strict_mode", true)
-	}
-
-	// Load CAPI mode configuration from environment variables
-	if err := loadCAPIModeConfig(&config.CAPIMode); err != nil {
-		return fmt.Errorf("failed to load CAPI mode configuration: %w", err)
 	}
 
 	// Create federation manager if CAPI mode is enabled

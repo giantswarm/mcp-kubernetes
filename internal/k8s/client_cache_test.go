@@ -2,10 +2,13 @@ package k8s
 
 import (
 	"container/list"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // mockMetrics implements CacheMetricsCallback for testing.
@@ -15,6 +18,23 @@ type mockMetrics struct {
 	misses    int
 	evictions map[string]int
 	sizeLog   []int
+}
+
+func TestClientCache_SizeMetricsFollowMutationOrder(t *testing.T) {
+	metrics := newMockMetrics()
+	cache := newTestCacheWithConfig(ClientCacheConfig{Metrics: metrics, MaxEntries: 2}, false)
+	defer cache.Close()
+
+	cache.Set("first", nil)
+	cache.Set("second", nil)
+	cache.Set("third", nil) // evicts the least recently used entry
+
+	metrics.mu.Lock()
+	sizes := slices.Clone(metrics.sizeLog)
+	metrics.mu.Unlock()
+	require.Equal(t, cache.Size(), sizes[len(sizes)-1], "the last reported size is the cache's size")
+	require.Equal(t, []int{1, 2, 1, 2}, sizes, "sizes are reported in the order of the mutations")
+	require.Equal(t, 1, metrics.getEvictions("lru"))
 }
 
 func newMockMetrics() *mockMetrics {

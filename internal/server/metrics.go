@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -25,6 +26,11 @@ const (
 	// DefaultMetricsIdleTimeout is the default idle timeout for the metrics server.
 	DefaultMetricsIdleTimeout = 60 * time.Second
 
+	// DefaultPprofWriteTimeout is the write timeout of the metrics server
+	// while it serves pprof: a CPU profile or trace streams for the seconds
+	// asked for, and pprof refuses durations at or above the write timeout.
+	DefaultPprofWriteTimeout = 2 * time.Minute
+
 	// DefaultShutdownTimeout is the default timeout for graceful server shutdown.
 	DefaultShutdownTimeout = 30 * time.Second
 )
@@ -39,14 +45,17 @@ type MetricsServerConfig struct {
 
 	// InstrumentationProvider provides the Prometheus metrics handler.
 	InstrumentationProvider *instrumentation.Provider
+
+	// Pprof serves the net/http/pprof profiles under /debug/pprof/.
+	Pprof bool
 }
 
-// MetricsServer serves Prometheus metrics on a dedicated port.
-// This isolates metrics from the main application traffic for security,
-// preventing unauthorized access to operational metrics.
+// MetricsServer serves metrics and optional profiling routes on a dedicated
+// listener. Access control is provided by the surrounding network.
 type MetricsServer struct {
 	httpServer *http.Server
 	addr       string
+	pprof      bool
 }
 
 // NewMetricsServer creates a new metrics server with the given configuration.
@@ -65,13 +74,33 @@ func NewMetricsServer(config MetricsServerConfig) (*MetricsServer, error) {
 	}
 
 	return &MetricsServer{
-		addr: config.Addr,
+		addr:  config.Addr,
+		pprof: config.Pprof,
 	}, nil
 }
 
 // Start starts the metrics server in a blocking manner.
 // Call this in a goroutine if you need non-blocking operation.
 func (s *MetricsServer) Start() error {
+	writeTimeout := DefaultMetricsWriteTimeout
+	if s.pprof {
+		writeTimeout = DefaultPprofWriteTimeout
+	}
+	s.httpServer = &http.Server{
+		Addr:              s.addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: DefaultMetricsReadTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       DefaultMetricsIdleTimeout,
+	}
+
+	slog.Info("starting metrics server", "addr", s.addr, "pprof", s.pprof)
+	return s.httpServer.ListenAndServe()
+}
+
+// Handler returns the routes of the metrics server: /metrics, /healthz and,
+// when pprof is enabled, /debug/pprof/.
+func (s *MetricsServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	// Register /metrics endpoint using promhttp.Handler()
@@ -85,16 +114,15 @@ func (s *MetricsServer) Start() error {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	s.httpServer = &http.Server{
-		Addr:              s.addr,
-		Handler:           mux,
-		ReadHeaderTimeout: DefaultMetricsReadTimeout,
-		WriteTimeout:      DefaultMetricsWriteTimeout,
-		IdleTimeout:       DefaultMetricsIdleTimeout,
+	if s.pprof {
+		mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+		mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	}
 
-	slog.Info("starting metrics server", "addr", s.addr)
-	return s.httpServer.ListenAndServe()
+	return mux
 }
 
 // Shutdown gracefully shuts down the metrics server.

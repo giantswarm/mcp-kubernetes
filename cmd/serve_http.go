@@ -181,6 +181,7 @@ func startMetricsServer(config MetricsServeConfig, provider *instrumentation.Pro
 		Addr:                    config.Addr,
 		Enabled:                 config.Enabled,
 		InstrumentationProvider: provider,
+		Pprof:                   config.Pprof,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create metrics server: %w", err)

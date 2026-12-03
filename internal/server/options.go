@@ -205,6 +205,15 @@ func WithFederationManager(manager federation.ClusterClientManager) Option {
 	}
 }
 
+// WithDiscoveryCache sets the cache that shares API discovery documents per
+// API server, used by the workload cluster clients. Nil disables it.
+func WithDiscoveryCache(cache *k8s.DiscoveryCache) Option {
+	return func(sc *ServerContext) error {
+		sc.discoveryCache = cache
+		return nil
+	}
+}
+
 // WithOutputConfig sets the output processing configuration.
 // This controls how large responses are handled to prevent context overflow.
 func WithOutputConfig(output *OutputConfig) Option {

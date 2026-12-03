@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/giantswarm/mcp-oauth/providers/oidc"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
@@ -49,6 +50,10 @@ type ServeConfig struct {
 	DebugMode          bool
 	InCluster          bool
 
+	// DiscoveryCache configures the sharing of API discovery documents per
+	// API server.
+	DiscoveryCache DiscoveryCacheServeConfig
+
 	// OAuth configuration
 	OAuth           OAuthServeConfig
 	DownstreamOAuth bool
@@ -71,6 +76,19 @@ type MetricsServeConfig struct {
 
 	// Addr is the address for the metrics server (e.g., ":9090")
 	Addr string
+
+	// Pprof serves net/http/pprof under /debug/pprof/ on the metrics server.
+	Pprof bool
+}
+
+// DiscoveryCacheServeConfig configures the k8s.DiscoveryCache.
+type DiscoveryCacheServeConfig struct {
+	// Enabled shares discovery documents; false reads them from the API
+	// server on every resource type resolution.
+	Enabled bool
+
+	// TTL is how long documents are used before they are read again.
+	TTL time.Duration
 }
 
 // CAPIModeConfig holds CAPI federation mode configuration.
