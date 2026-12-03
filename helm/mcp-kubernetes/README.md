@@ -164,6 +164,8 @@ listed caller is no longer admitted.
 | mcpKubernetes.maxRequestSize | int | `5242880` |  |
 | mcpKubernetes.kubernetes.inCluster | bool | `true` |  |
 | mcpKubernetes.kubernetes.kubeconfig | string | `""` |  |
+| mcpKubernetes.kubernetes.discoveryCache.enabled | bool | `true` | Share API discovery documents per API server; false reads them on every resource type resolution. |
+| mcpKubernetes.kubernetes.discoveryCache.ttl | string | `"5m"` | How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again. |
 | mcpKubernetes.auth.existingSecret | string | `""` |  |
 | mcpKubernetes.oauth.enabled | bool | `false` |  |
 | mcpKubernetes.oauth.baseURL | string | `""` |  |
@@ -234,6 +236,7 @@ listed caller is no longer admitted.
 | mcpKubernetes.instrumentation.serviceMonitor.metricRelabelings | list | `[]` |  |
 | mcpKubernetes.metrics.enabled | bool | `true` |  |
 | mcpKubernetes.metrics.port | int | `9090` |  |
+| mcpKubernetes.metrics.pprof.enabled | bool | `false` | Serve net/http/pprof profiles under /debug/pprof/ on the metrics port. Profiles reveal memory contents and command line; enable only while debugging. |
 | mcpKubernetes.service.port | int | `8080` |  |
 | mcpKubernetes.env | list | `[]` |  |
 | capiMode | object | `{"cache":{"cleanupInterval":"1m","maxEntries":1000,"ttl":"10m"},"connectivity":{"burst":100,"qps":50,"requestTimeout":"30s","retryAttempts":3,"retryBackoff":"1s","timeout":"5s"},"enabled":false,"output":{"maskSecrets":true,"maxClusters":20,"maxItems":100,"maxResponseBytes":524288,"slimOutput":true},"privilegedAccess":{"enabled":true,"privilegedCAPIDiscovery":true,"rateLimit":{"burst":20,"perSecond":10},"strict":false},"rbac":{"allowedNamespaces":[],"clusterWideSecrets":false,"create":true,"organizationNamespaces":{"enabled":false}},"workloadClusterAuth":{"caConfigMapSuffix":"-ca-public","disableCaching":false,"groupMappings":{},"mode":"impersonation"}}` | ------------------------------------ The RBAC resources created by this chart (ClusterRoles, Roles, RoleBindings) are ONLY used when OAuth Downstream is DISABLED (enableDownstreamOAuth: false).  When OAuth Downstream is ENABLED (enableDownstreamOAuth: true):   - The ServiceAccount RBAC is NOT used for Kubernetes API operations   - Users must have their own RBAC permissions on the Management Cluster to:     * List CAPI Cluster resources (cluster.x-k8s.io/clusters)     * Read kubeconfig secrets in organization namespaces   - On Workload Clusters, user identity is propagated via impersonation headers   - Users need appropriate RBAC on each Workload Cluster they access  See docs/rbac-security.md for detailed RBAC requirements per deployment mode. |

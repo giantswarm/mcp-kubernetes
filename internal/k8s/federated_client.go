@@ -44,7 +44,8 @@ type FederatedClient struct {
 	// restConfig is the REST configuration for the target cluster
 	restConfig *rest.Config
 
-	// discoveryClient is derived from clientset for resource type resolution
+	// discoveryClient resolves resource types: the clientset's discovery
+	// client, behind the DiscoveryCache when one is configured
 	discoveryClient discovery.DiscoveryInterface
 }
 
@@ -61,6 +62,10 @@ type FederatedClientConfig struct {
 
 	// RestConfig is the REST configuration from the federation manager
 	RestConfig *rest.Config
+
+	// DiscoveryCache shares API discovery documents per API server. Nil
+	// reads them from the server on every resolution.
+	DiscoveryCache *DiscoveryCache
 }
 
 // NewFederatedClient creates a new FederatedClient from federation manager clients.
@@ -84,7 +89,7 @@ func NewFederatedClient(config *FederatedClientConfig) (*FederatedClient, error)
 		clientset:       config.Clientset,
 		dynamicClient:   config.DynamicClient,
 		restConfig:      config.RestConfig,
-		discoveryClient: config.Clientset.Discovery(),
+		discoveryClient: config.DiscoveryCache.Client(config.RestConfig, config.Clientset.Discovery()),
 	}, nil
 }
 

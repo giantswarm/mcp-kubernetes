@@ -673,6 +673,20 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
+                        "discoveryCache": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "enabled": {
+                                    "type": "boolean",
+                                    "description": "Share API discovery documents per API server; false reads them on every resource type resolution."
+                                },
+                                "ttl": {
+                                    "type": "string",
+                                    "description": "How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again."
+                                }
+                            }
+                        },
                         "inCluster": {
                             "type": "boolean"
                         },
@@ -694,6 +708,16 @@
                         },
                         "port": {
                             "type": "integer"
+                        },
+                        "pprof": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "enabled": {
+                                    "type": "boolean",
+                                    "description": "Serve net/http/pprof profiles under /debug/pprof/ on the metrics port. Profiles reveal memory contents and command line; enable only while debugging."
+                                }
+                            }
                         }
                     }
                 },

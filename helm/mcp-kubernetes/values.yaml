@@ -323,6 +323,14 @@ mcpKubernetes:
     inCluster: true
     # Kubeconfig path (if not using in-cluster config)
     kubeconfig: ""
+    # API discovery documents are the same for every authenticated caller of
+    # an API server, so the server reads them once per API server and shares
+    # them; RBAC still decides every read.
+    discoveryCache:
+      # -- Share API discovery documents per API server; false reads them on every resource type resolution.
+      enabled: true
+      # -- How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again.
+      ttl: "5m"
 
   # Authentication of the MCP endpoint while OAuth is disabled. The server
   # refuses to start its HTTP transport without authentication: with
@@ -714,6 +722,9 @@ mcpKubernetes:
     # This port is exposed in the Service but NOT via Ingress
     # Only cluster-internal workloads can access this port by default
     port: 9090
+    pprof:
+      # -- Serve net/http/pprof profiles under /debug/pprof/ on the metrics port. Profiles reveal memory contents and command line; enable only while debugging.
+      enabled: false
 
   # Service configuration
   service:

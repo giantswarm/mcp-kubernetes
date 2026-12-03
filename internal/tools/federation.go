@@ -133,10 +133,11 @@ func GetClusterClient(ctx context.Context, sc *server.ServerContext, clusterName
 
 		// Create federated k8s.Client wrapper
 		federatedClient, err := k8s.NewFederatedClient(&k8s.FederatedClientConfig{
-			ClusterName:   clusterName,
-			Clientset:     clientset,
-			DynamicClient: dynamicClient,
-			RestConfig:    restConfig,
+			ClusterName:    clusterName,
+			Clientset:      clientset,
+			DynamicClient:  dynamicClient,
+			RestConfig:     restConfig,
+			DiscoveryCache: sc.DiscoveryCache(),
 		})
 		if err != nil {
 			slog.Error("failed to create federated client",

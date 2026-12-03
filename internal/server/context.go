@@ -36,6 +36,10 @@ type ServerContext struct {
 	// When set, enables operations across multiple Kubernetes clusters via CAPI.
 	federationManager federation.ClusterClientManager
 
+	// discoveryCache shares API discovery documents per workload cluster
+	// API server; nil disables it.
+	discoveryCache *k8s.DiscoveryCache
+
 	// OpenTelemetry instrumentation provider
 	instrumentationProvider *instrumentation.Provider
 
@@ -210,6 +214,14 @@ func (sc *ServerContext) FederationManager() federation.ClusterClientManager {
 	sc.mu.RLock()
 	defer sc.mu.RUnlock()
 	return sc.federationManager
+}
+
+// DiscoveryCache returns the cache of API discovery documents for workload
+// cluster clients, or nil when discovery is not cached.
+func (sc *ServerContext) DiscoveryCache() *k8s.DiscoveryCache {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	return sc.discoveryCache
 }
 
 // FederationEnabled returns true if multi-cluster federation is enabled.

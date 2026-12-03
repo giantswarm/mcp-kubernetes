@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -989,8 +990,27 @@ func findResource(list *metav1.APIResourceList, resourceType string) (metav1.API
 
 // resolveResourceTypeShared determines the GroupVersionResource for a given resource type.
 // It uses the Kubernetes API discovery to resolve resources and determine their scope.
-// The discovery clients have no cache: every call asks the server.
+// A discovery client of a DiscoveryCache serves cached documents; a type they
+// do not name is looked up once more in documents read again from the server,
+// so that a type served since the documents were read resolves.
 func resolveResourceTypeShared(resourceType, apiGroup string,
+	discoveryClient discovery.DiscoveryInterface) (schema.GroupVersionResource, bool, error) {
+	cached, ok := discoveryClient.(*cachedDiscoveryClient)
+	if !ok {
+		return resolveResourceTypeOnce(resourceType, apiGroup, discoveryClient)
+	}
+	started := time.Now()
+	gvr, namespaced, err := resolveResourceTypeOnce(resourceType, apiGroup, discoveryClient)
+	if err == nil || !apimeta.IsNoMatchError(err) {
+		return gvr, namespaced, err
+	}
+	cached.invalidateFetchedBefore(started)
+	return resolveResourceTypeOnce(resourceType, apiGroup, discoveryClient)
+}
+
+// resolveResourceTypeOnce resolves resourceType from the documents
+// discoveryClient serves.
+func resolveResourceTypeOnce(resourceType, apiGroup string,
 	discoveryClient discovery.DiscoveryInterface) (schema.GroupVersionResource, bool, error) {
 
 	resourceType = strings.ToLower(resourceType)
@@ -1016,7 +1036,9 @@ func resolveResourceTypeShared(resourceType, apiGroup string,
 		}
 		list, err := discoveryClient.ServerResourcesForGroupVersion(groupVersion)
 		if err != nil {
-			if !apierrors.IsNotFound(err) {
+			// A cached client reports a group version it does not hold as
+			// memory.ErrCacheNotFound, a server as 404.
+			if !apierrors.IsNotFound(err) && !errors.Is(err, memory.ErrCacheNotFound) {
 				lookupErr, lookupGroupVersion = err, groupVersion
 			}
 			return false

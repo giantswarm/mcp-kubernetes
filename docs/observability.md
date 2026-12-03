@@ -430,23 +430,32 @@ sum(rate(mcp_kubernetes_wc_auth_total{auth_mode="sso-passthrough", result="succe
 rate(mcp_kubernetes_wc_auth_total{auth_mode="sso-passthrough", result=~"token.*"}[5m])
 ```
 
+The `mcp_kubernetes_client_cache_*` metrics report two caches. The workload
+cluster client cache (CAPI mode) records series without a `cache` label. The
+management cluster client cache of `--downstream-oauth`, one client per OAuth
+bearer token, records series with `cache="bearer"`. Both caches take their TTL
+and size from `CLIENT_CACHE_TTL` and `CLIENT_CACHE_MAX_ENTRIES`.
+
 #### `mcp_kubernetes_client_cache_hits_total`
 Counter of client cache hits.
 
 **Labels:**
-- `cluster`: Cluster name (may have high cardinality)
+- `cluster`: Cluster name (may have high cardinality; workload cluster cache only)
+- `cache`: `bearer` for the bearer token client cache
 
 #### `mcp_kubernetes_client_cache_misses_total`
 Counter of client cache misses.
 
 **Labels:**
-- `cluster`: Cluster name (may have high cardinality)
+- `cluster`: Cluster name (may have high cardinality; workload cluster cache only)
+- `cache`: `bearer` for the bearer token client cache
 
 #### `mcp_kubernetes_client_cache_evictions_total`
 Counter of client cache evictions.
 
 **Labels:**
 - `reason`: Eviction reason (expired, lru, manual)
+- `cache`: `bearer` for the bearer token client cache
 
 **Example:**
 ```promql
@@ -456,6 +465,9 @@ sum by (reason) (rate(mcp_kubernetes_client_cache_evictions_total[5m]))
 
 #### `mcp_kubernetes_client_cache_entries`
 Gauge of current entries in the client cache.
+
+**Labels:**
+- `cache`: `bearer` for the bearer token client cache
 
 **Example:**
 ```promql
@@ -917,6 +929,20 @@ Returns comprehensive health information including CAPI/federation status:
 - `capi`: Federation mode with CAPI cluster management
 - `in-cluster`: Running inside a Kubernetes cluster with service account
 - `local`: Running locally with kubeconfig
+
+## Profiling
+
+With `--pprof-enabled` (Helm value `mcpKubernetes.metrics.pprof.enabled`) the
+metrics server also serves the `net/http/pprof` profiles under
+`/debug/pprof/`. It is off by default: profiles expose memory contents and the
+command line. The metrics server's write timeout rises to 2 minutes while
+pprof is on, so CPU profiles and traces can run for up to 119 seconds.
+
+```bash
+kubectl port-forward deploy/mcp-kubernetes 9090:9090
+go tool pprof http://localhost:9090/debug/pprof/profile?seconds=30
+go tool pprof http://localhost:9090/debug/pprof/heap
+```
 
 ## Cardinality Management
 

@@ -76,6 +76,10 @@ type ClientConfig struct {
 	CacheMaxEntries int                  // Max entries before LRU eviction. Defaults to 100.
 	CacheMetrics    CacheMetricsCallback // Optional metrics callback for cache observability.
 
+	// DiscoveryCache shares API discovery documents per API server. Nil
+	// reads them from the server on every resolution.
+	DiscoveryCache *DiscoveryCache
+
 	// Debug settings
 	DebugMode bool
 
@@ -590,13 +594,14 @@ func (c *kubernetesClient) getDiscoveryClient(contextName string) (discovery.Dis
 		c.config.Logger.Debug("getDiscoveryClient: creating discovery client from REST config")
 	}
 
-	discoveryClient, err := discovery.NewDiscoveryClientForConfig(restConfig)
+	serverClient, err := discovery.NewDiscoveryClientForConfig(restConfig)
 	if err != nil {
 		if c.config.DebugMode && c.config.Logger != nil {
 			c.config.Logger.Error("getDiscoveryClient: failed to create discovery client", "error", err)
 		}
 		return nil, fmt.Errorf("failed to create discovery client for context %q: %w", contextName, err)
 	}
+	discoveryClient := c.config.DiscoveryCache.Client(restConfig, serverClient)
 
 	if c.config.DebugMode && c.config.Logger != nil {
 		c.config.Logger.Debug("getDiscoveryClient: caching discovery client", "contextName", contextName)

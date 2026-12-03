@@ -1,0 +1,45 @@
+# The server shares API discovery documents per API server, and serves
+# pprof on the metrics port only when asked.
+suite: Discovery cache and pprof tests
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: caches discovery for five minutes by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --discovery-cache-enabled=true
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --discovery-cache-ttl=5m
+
+  - it: passes a disabled discovery cache and its TTL
+    set:
+      mcpKubernetes.kubernetes.discoveryCache.enabled: false
+      mcpKubernetes.kubernetes.discoveryCache.ttl: 1m
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --discovery-cache-enabled=false
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --discovery-cache-ttl=1m
+
+  - it: leaves pprof off by default
+    set:
+      mcpKubernetes.instrumentation.enabled: true
+      mcpKubernetes.metrics.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --pprof-enabled=false
+
+  - it: enables pprof on the metrics server
+    set:
+      mcpKubernetes.instrumentation.enabled: true
+      mcpKubernetes.metrics.enabled: true
+      mcpKubernetes.metrics.pprof.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --pprof-enabled=true

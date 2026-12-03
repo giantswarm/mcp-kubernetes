@@ -23,6 +23,7 @@ const (
 	attrCluster      = "cluster"
 	attrReason       = "reason"
 	attrErrorClass   = "error_class"
+	attrCache        = "cache"
 
 	// CAPI/Federation specific attributes (with cardinality controls)
 	attrUserDomain = "user_domain"
@@ -461,6 +462,55 @@ func (m *Metrics) SetCacheSize(ctx context.Context, size int) {
 	}
 
 	m.clientCacheSize.Record(ctx, int64(size))
+}
+
+// ClientCacheBearer is the cache label of the management cluster client cache,
+// which holds one client per OAuth bearer token.
+const ClientCacheBearer = "bearer"
+
+// ClientCacheMetrics records the mcp_kubernetes_client_cache_* metrics of
+// one named cache, labelled cache=<name> so that its entries gauge is a
+// series of its own.
+type ClientCacheMetrics struct {
+	metrics *Metrics
+	attrs   metric.MeasurementOption
+}
+
+// ClientCache returns the recorder of the client cache named name.
+func (m *Metrics) ClientCache(name string) *ClientCacheMetrics {
+	return &ClientCacheMetrics{
+		metrics: m,
+		attrs:   metric.WithAttributes(attribute.String(attrCache, name)),
+	}
+}
+
+// OnCacheHit records a cache hit.
+func (c *ClientCacheMetrics) OnCacheHit() {
+	if c.metrics.clientCacheHitsTotal != nil {
+		c.metrics.clientCacheHitsTotal.Add(context.Background(), 1, c.attrs)
+	}
+}
+
+// OnCacheMiss records a cache miss.
+func (c *ClientCacheMetrics) OnCacheMiss() {
+	if c.metrics.clientCacheMissesTotal != nil {
+		c.metrics.clientCacheMissesTotal.Add(context.Background(), 1, c.attrs)
+	}
+}
+
+// OnCacheEviction records an eviction for reason.
+func (c *ClientCacheMetrics) OnCacheEviction(reason string) {
+	if c.metrics.clientCacheEvictionsTotal != nil {
+		c.metrics.clientCacheEvictionsTotal.Add(context.Background(), 1, c.attrs,
+			metric.WithAttributes(attribute.String(attrReason, reason)))
+	}
+}
+
+// OnCacheSizeChange records the number of entries.
+func (c *ClientCacheMetrics) OnCacheSizeChange(size int) {
+	if c.metrics.clientCacheSize != nil {
+		c.metrics.clientCacheSize.Record(context.Background(), int64(size), c.attrs)
+	}
 }
 
 // RecordClusterOperation records a workload cluster operation using the unified
