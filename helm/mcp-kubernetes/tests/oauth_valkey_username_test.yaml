@@ -1,0 +1,38 @@
+# The server authenticates to Valkey as storage.valkey.username through
+# VALKEY_USERNAME; without one it authenticates as the default user.
+#
+# Run with: helm unittest ./helm/mcp-kubernetes
+
+suite: OAuth Valkey username
+templates:
+  - templates/deployment.yaml
+release:
+  name: mcp-kubernetes
+  namespace: mcp-kubernetes
+set:
+  mcpKubernetes.oauth.enabled: true
+  mcpKubernetes.oauth.baseURL: https://mcp.example.test
+  mcpKubernetes.oauth.dex.issuerURL: https://dex.example.test
+  mcpKubernetes.oauth.dex.clientID: mcp-kubernetes
+  mcpKubernetes.oauth.existingSecret: mcp-kubernetes-oauth-credentials
+  mcpKubernetes.oauth.encryptionKey: true
+  mcpKubernetes.oauth.storage.type: valkey
+  mcpKubernetes.oauth.storage.valkey.url: mcp-kubernetes-valkey:6379
+tests:
+  - it: passes the username
+    set:
+      mcpKubernetes.oauth.storage.valkey.username: mcp-kubernetes
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VALKEY_USERNAME
+            value: mcp-kubernetes
+
+  - it: sets no username by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VALKEY_USERNAME
+          any: true

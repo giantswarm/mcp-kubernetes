@@ -1496,6 +1496,7 @@ For production deployments, use Valkey (Redis-compatible) storage.
 |------|-------------|---------|
 | `--oauth-storage-type` | Storage backend: `memory` or `valkey` | `memory` |
 | `--valkey-url` | Valkey server address (e.g., `valkey.namespace.svc:6379`) | - |
+| `--valkey-username` | Valkey ACL user; empty authenticates as `default` | - |
 | `--valkey-password` | Valkey authentication password | - |
 | `--valkey-tls` | Enable TLS for Valkey connections | `false` |
 | `--valkey-key-prefix` | Prefix for all Valkey keys | `mcp:` |
@@ -1507,6 +1508,7 @@ For production deployments, use Valkey (Redis-compatible) storage.
 |----------|-------------|
 | `OAUTH_STORAGE_TYPE` | Storage backend: `memory` or `valkey` |
 | `VALKEY_URL` | Valkey server address |
+| `VALKEY_USERNAME` | Valkey ACL user; empty authenticates as `default` |
 | `VALKEY_PASSWORD` | Valkey authentication password |
 | `VALKEY_TLS_ENABLED` | Enable TLS (`true`/`false`) |
 | `VALKEY_KEY_PREFIX` | Prefix for all Valkey keys |
