@@ -459,6 +459,10 @@ mcpKubernetes:
         # Required when using Valkey storage
         url: ""
 
+        # Valkey ACL user the server authenticates as (optional);
+        # empty authenticates as the default user
+        username: ""
+
         # Valkey password for authentication (optional)
         # Should be set via existingSecret for production security
         password: ""

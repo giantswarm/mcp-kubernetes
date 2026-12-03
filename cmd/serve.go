@@ -180,6 +180,7 @@ func newServeCmd() *cobra.Command {
 		// OAuth storage options
 		oauthStorageType string
 		valkeyURL        string
+		valkeyUsername   string
 		valkeyPassword   string
 		valkeyTLS        bool
 		valkeyKeyPrefix  string
@@ -260,6 +261,7 @@ Downstream OAuth (--downstream-oauth):
 				Type: server.OAuthStorageType(oauthStorageType),
 				Valkey: server.ValkeyStorageConfig{
 					URL:        valkeyURL,
+					Username:   valkeyUsername,
 					Password:   valkeyPassword,
 					TLSEnabled: valkeyTLS,
 					KeyPrefix:  valkeyKeyPrefix,
@@ -446,6 +448,7 @@ Downstream OAuth (--downstream-oauth):
 	// OAuth storage flags
 	cmd.Flags().StringVar(&oauthStorageType, "oauth-storage-type", "memory", "OAuth token storage type: memory or valkey (can also be set via OAUTH_STORAGE_TYPE env var)")
 	cmd.Flags().StringVar(&valkeyURL, "valkey-url", "", "Valkey server address (e.g., valkey.namespace.svc:6379, can also be set via VALKEY_URL env var)")
+	cmd.Flags().StringVar(&valkeyUsername, "valkey-username", "", "Valkey ACL username; empty authenticates as default (can also be set via VALKEY_USERNAME env var)")
 	cmd.Flags().StringVar(&valkeyPassword, "valkey-password", "", "Valkey authentication password (can also be set via VALKEY_PASSWORD env var)")
 	cmd.Flags().BoolVar(&valkeyTLS, "valkey-tls", false, "Enable TLS for Valkey connections (can also be set via VALKEY_TLS_ENABLED env var)")
 	cmd.Flags().StringVar(&valkeyKeyPrefix, "valkey-key-prefix", "mcp:", "Prefix for all Valkey keys (can also be set via VALKEY_KEY_PREFIX env var)")
@@ -1182,6 +1185,11 @@ func loadOAuthStorageEnvVars(cmd *cobra.Command, config *server.OAuthStorageConf
 	// Valkey URL - env var only applies if flag was not explicitly set
 	if !cmd.Flags().Changed("valkey-url") {
 		loadEnvIfEmpty(&config.Valkey.URL, "VALKEY_URL")
+	}
+
+	// Valkey Username - env var only applies if flag was not explicitly set
+	if !cmd.Flags().Changed("valkey-username") {
+		loadEnvIfEmpty(&config.Valkey.Username, "VALKEY_USERNAME")
 	}
 
 	// Valkey Password - env var only applies if flag was not explicitly set
