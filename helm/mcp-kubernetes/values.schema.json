@@ -683,7 +683,7 @@
                                 },
                                 "ttl": {
                                     "type": "string",
-                                    "description": "How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again."
+                                    "description": "How long cached discovery documents are used before they are read again, as a Go duration. Empty uses the server's default (5m). A type not found in them is looked up once more in documents read again."
                                 }
                             }
                         },

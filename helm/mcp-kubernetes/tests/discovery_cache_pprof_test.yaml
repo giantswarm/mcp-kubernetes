@@ -1,15 +1,18 @@
-# The server shares API discovery documents per API server, and serves
-# pprof on the metrics port only when asked.
+# The chart passes the discovery cache and pprof flags only when they differ
+# from the server's defaults, so it also deploys images that predate them.
 suite: Discovery cache and pprof tests
 templates:
   - templates/deployment.yaml
 tests:
-  - it: caches discovery for five minutes by default
+  - it: leaves the discovery cache to the server's defaults
     asserts:
-      - contains:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --discovery-cache-enabled=false
+      - notContains:
           path: spec.template.spec.containers[0].args
           content: --discovery-cache-enabled=true
-      - contains:
+      - notContains:
           path: spec.template.spec.containers[0].args
           content: --discovery-cache-ttl=5m
 
@@ -30,7 +33,10 @@ tests:
       mcpKubernetes.instrumentation.enabled: true
       mcpKubernetes.metrics.enabled: true
     asserts:
-      - contains:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --pprof-enabled=true
+      - notContains:
           path: spec.template.spec.containers[0].args
           content: --pprof-enabled=false
 

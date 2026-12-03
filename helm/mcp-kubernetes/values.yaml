@@ -329,8 +329,8 @@ mcpKubernetes:
     discoveryCache:
       # -- Share API discovery documents per API server; false reads them on every resource type resolution.
       enabled: true
-      # -- How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again.
-      ttl: "5m"
+      # -- How long cached discovery documents are used before they are read again, as a Go duration. Empty uses the server's default (5m). A type not found in them is looked up once more in documents read again.
+      ttl: ""
 
   # Authentication of the MCP endpoint while OAuth is disabled. The server
   # refuses to start its HTTP transport without authentication: with

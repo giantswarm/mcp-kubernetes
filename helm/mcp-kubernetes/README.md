@@ -165,7 +165,7 @@ listed caller is no longer admitted.
 | mcpKubernetes.kubernetes.inCluster | bool | `true` |  |
 | mcpKubernetes.kubernetes.kubeconfig | string | `""` |  |
 | mcpKubernetes.kubernetes.discoveryCache.enabled | bool | `true` | Share API discovery documents per API server; false reads them on every resource type resolution. |
-| mcpKubernetes.kubernetes.discoveryCache.ttl | string | `"5m"` | How long cached discovery documents are used before they are read again. A type not found in them is looked up once more in documents read again. |
+| mcpKubernetes.kubernetes.discoveryCache.ttl | string | `""` | How long cached discovery documents are used before they are read again, as a Go duration. Empty uses the server's default (5m). A type not found in them is looked up once more in documents read again. |
 | mcpKubernetes.auth.existingSecret | string | `""` |  |
 | mcpKubernetes.oauth.enabled | bool | `false` |  |
 | mcpKubernetes.oauth.baseURL | string | `""` |  |
