@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -24,13 +23,11 @@ func TestInitialAccessTokenRegistration(t *testing.T) {
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-			authorizationServer, _, err := createOAuthServer(OAuthConfig{
-				BaseURL: "https://mcp.example.com", Provider: OAuthProviderGoogle,
-				GoogleClientID: "client", GoogleClientSecret: "provider-secret",
-				InitialAccessToken: test.current, RegistrationAccessToken: test.legacy,
+			authorizationServer := newTestOAuthServer(t, map[string]string{
+				"OAUTH_GOOGLE_CLIENT_SECRET":      "provider-secret",
+				"OAUTH_INITIAL_ACCESS_TOKEN":      test.current,
+				"OAUTH_REGISTRATION_ACCESS_TOKEN": test.legacy,
 			})
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, authorizationServer.Shutdown(context.WithoutCancel(t.Context()))) })
 			require.Equal(t, test.want, authorizationServer.Config.InitialAccessToken)
 			registrationHandler := handler.New(authorizationServer, slog.Default())
 			mux := http.NewServeMux()
@@ -51,7 +48,7 @@ func TestInitialAccessTokenRegistration(t *testing.T) {
 			}
 			if test.legacy != "" {
 				require.Contains(t, output.String(), "DEPRECATED:")
-				require.Contains(t, output.String(), "InitialAccessToken")
+				require.Contains(t, output.String(), "OAUTH_INITIAL_ACCESS_TOKEN")
 			}
 			require.NotContains(t, output.String(), "current-secret")
 			require.NotContains(t, output.String(), "legacy-secret")

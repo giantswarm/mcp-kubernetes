@@ -106,13 +106,15 @@ func (d *forwardedDex) token(t *testing.T, extra map[string]any, key *rsa.Privat
 
 func (d *forwardedDex) server(t *testing.T, trusted []string) *OAuthHTTPServer {
 	t.Helper()
-	srv, err := NewOAuthHTTPServer(mcpserver.NewMCPServer("fixture", "1"), "streamable-http", OAuthConfig{
-		BaseURL: "https://mcp.example.com", Provider: OAuthProviderDex,
-		DexIssuerURL: d.issuer, DexClientID: "mcp-kubernetes", DexClientSecret: "test-secret",
-		DexCAFile: d.caFile, TrustedAudiences: trusted, SSOAllowPrivateIPs: true,
+	configuration := oauthTestConfig(t, map[string]string{
+		"OAUTH_PROVIDER":       OAuthProviderDex,
+		"OAUTH_DEX_ISSUER_URL": d.issuer, "OAUTH_DEX_CLIENT_ID": "mcp-kubernetes", "OAUTH_DEX_CLIENT_SECRET": "test-secret",
+		"OAUTH_DEX_CA_FILE": d.caFile, "OAUTH_TRUSTED_AUDIENCES": strings.Join(trusted, ","),
 	})
+	configuration.Settings.Server.AllowPrivateIPJWKS = true //nolint:staticcheck // SA1019: --sso-allow-private-ips sets it for current forwarding deployments.
+	srv, err := NewOAuthHTTPServer(mcpserver.NewMCPServer("fixture", "1"), "streamable-http", configuration)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, srv.oauthServer.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, srv.oauthCleanup(context.Background())) })
 	return srv
 }
 

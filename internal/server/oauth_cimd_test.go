@@ -1,31 +1,22 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 
 	"github.com/giantswarm/mcp-oauth/handler"
-	oauthserver "github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCIMDPreRegisteredAuthorization(t *testing.T) {
 	const clientID = "https://client.invalid/metadata.json"
-	authorizationServer, _, err := createOAuthServer(OAuthConfig{
-		BaseURL: "https://mcp.example.com", Provider: OAuthProviderGoogle,
-		GoogleClientID: "client", GoogleClientSecret: "fixture", EnableCIMD: true,
-		CIMDRestrictClientMetadata: true,
-		CIMDPreRegisteredClientMetadata: []oauthserver.ClientMetadata{{
-			ClientID: clientID, ClientName: "Test client",
-			RedirectURIs: []string{"http://127.0.0.1:3000/callback"},
-		}},
+	authorizationServer := newTestOAuthServer(t, map[string]string{
+		"OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS": `[{"client_id":"` + clientID + `","client_name":"Test client","redirect_uris":["http://127.0.0.1:3000/callback"]}]`,
+		"OAUTH_RESTRICT_CLIENT_METADATA":                    "true",
 	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, authorizationServer.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	for _, testCase := range []struct {
 		name        string
@@ -58,17 +49,10 @@ func TestCIMDPreRegisteredAuthorization(t *testing.T) {
 }
 
 func TestCIMDRestrictionPreservesRegisteredClients(t *testing.T) {
-	authorizationServer, _, err := createOAuthServer(OAuthConfig{
-		BaseURL: "https://mcp.example.com", Provider: OAuthProviderGoogle,
-		GoogleClientID: "client", GoogleClientSecret: "fixture", EnableCIMD: true,
-		CIMDRestrictClientMetadata: true,
-		CIMDPreRegisteredClientMetadata: []oauthserver.ClientMetadata{{
-			ClientID: "https://client.invalid/metadata.json", ClientName: "Test client",
-			RedirectURIs: []string{"http://127.0.0.1:3000/callback"},
-		}},
+	authorizationServer := newTestOAuthServer(t, map[string]string{
+		"OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS": `[{"client_id":"https://client.invalid/metadata.json","client_name":"Test client","redirect_uris":["http://127.0.0.1:3000/callback"]}]`,
+		"OAUTH_RESTRICT_CLIENT_METADATA":                    "true",
 	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, authorizationServer.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	registeredClient := &storage.Client{
 		ClientID: "registered-client", ClientType: storage.ClientTypePublic,

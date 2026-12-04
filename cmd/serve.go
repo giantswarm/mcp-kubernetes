@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	brandmcpgo "github.com/giantswarm/mcp-toolkit/brand/mcpgo"
 	tklogging "github.com/giantswarm/mcp-toolkit/telemetry/logging"
 	"github.com/giantswarm/mcp-toolkit/toolpolicy"
@@ -192,58 +192,12 @@ func newServeCmd() *cobra.Command {
 		pprofEnabled   bool
 
 		// OAuth options
-		enableOAuth                        bool
-		oauthBaseURL                       string
-		oauthProvider                      string
-		googleClientID                     string
-		googleClientSecret                 string
-		dexIssuerURL                       string
-		dexClientID                        string
-		dexClientSecret                    string
-		dexConnectorID                     string
-		dexCAFile                          string
-		dexKubernetesAuthenticatorClientID string
-		disableStreaming                   bool
-		initialAccessToken                 string
-		registrationToken                  string
-		allowPublicRegistration            bool
-		maxClientsPerIP                    int
-		oauthEncryptionKey                 string
-		downstreamOAuth                    bool
-		tlsCertFile                        string
-		tlsKeyFile                         string
-
-		// OAuth storage options
-		oauthStorageType string
-		valkeyURL        string
-		valkeyUsername   string
-		valkeyPassword   string
-		valkeyTLS        bool
-		valkeyKeyPrefix  string
-		valkeyDB         int
-
-		// Redirect URI security options (all default to secure values)
-		allowPrivateIPRedirectURIs         bool
-		privateIPRedirectURIHosts          []string
-		allowLinkLocalRedirectURIs         bool
-		disableDNSValidation               bool
-		disableDNSValidationStrict         bool
-		disableAuthorizationTimeValidation bool
-
-		// Trusted scheme registration for Cursor/VSCode
-		trustedPublicRegistrationSchemes []string
-		disableStrictSchemeMatching      bool
-
-		// CIMD (Client ID Metadata Documents) - MCP 2025-11-25
-		enableCIMD          bool
-		cimdAllowPrivateIPs bool
-		cimdPrivateIPHosts  []string
-		// CIMD pinning
-		cimdRestrictClientMetadata bool
-
-		// Trusted audiences for SSO token forwarding
-		trustedAudiences   []string
-		ssoAllowPrivateIPs bool
+		enableOAuth      bool
+		disableStreaming bool
+		downstreamOAuth  bool
+		tlsCertFile      string
+		tlsKeyFile       string
+		oauth            oauthFlags
 	)
 
 	cmd := &cobra.Command{
@@ -275,7 +229,6 @@ Downstream OAuth (--downstream-oauth):
   account token. This ensures users only have their configured RBAC permissions.
   Requires the Kubernetes cluster to be configured for OIDC authentication.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			initialAccessToken = resolveInitialAccessToken(cmd, initialAccessToken, registrationToken)
 			if disabled, _ := cmd.Flags().GetBool("disable-production-mode"); disabled {
 				return fmt.Errorf("--disable-production-mode is no longer supported: remove it; loopback redirect URIs need no setting and non-loopback HTTP redirect URIs are refused")
 			}
@@ -292,83 +245,28 @@ Downstream OAuth (--downstream-oauth):
 				maxRequestSize = n
 			}
 
-			// Build OAuth storage config from flags
-			storageConfig := server.OAuthStorageConfig{
-				Type: server.OAuthStorageType(oauthStorageType),
-				Valkey: server.ValkeyStorageConfig{
-					URL:        valkeyURL,
-					Username:   valkeyUsername,
-					Password:   valkeyPassword,
-					TLSEnabled: valkeyTLS,
-					KeyPrefix:  valkeyKeyPrefix,
-					DB:         valkeyDB,
-				},
-			}
-			// Load env vars only for flags not explicitly set by user
-			loadOAuthStorageEnvVars(cmd, &storageConfig)
-
-			// CIMD env var - only apply if flag was not explicitly set
-			if !cmd.Flags().Changed("enable-cimd") {
-				if envVal := os.Getenv("ENABLE_CIMD"); envVal != "" {
-					if parsed, err := strconv.ParseBool(envVal); err == nil {
-						enableCIMD = parsed
-					} else {
-						slog.Warn("invalid ENABLE_CIMD value, using default", //nolint:gosec // G706: env var from operator, not end-user input
-							"value", envVal,
-							"default", enableCIMD,
-							"error", err)
-					}
-				}
-			}
-
-			// CIMD allow private IPs env var - only apply if flag was not explicitly set
+			// Settings without an OAUTH_* variable keep their own environment variables.
 			if !cmd.Flags().Changed("cimd-allow-private-ips") {
-				if envVal := os.Getenv("CIMD_ALLOW_PRIVATE_IPS"); envVal != "" {
-					if parsed, err := strconv.ParseBool(envVal); err == nil {
-						cimdAllowPrivateIPs = parsed
-					} else {
-						slog.Warn("invalid CIMD_ALLOW_PRIVATE_IPS value, using default", //nolint:gosec // G706: env var from operator, not end-user input
-							"value", envVal,
-							"default", cimdAllowPrivateIPs,
-							"error", err)
-					}
-				}
+				loadBoolEnv(&oauth.cimdAllowPrivateIPs, "CIMD_ALLOW_PRIVATE_IPS")
 			}
-
-			if !cmd.Flags().Changed("cimd-restrict-client-metadata") {
-				if envVal := os.Getenv("CIMD_RESTRICT_CLIENT_METADATA"); envVal != "" {
-					parsed, err := strconv.ParseBool(envVal)
-					if err != nil {
-						return fmt.Errorf("invalid CIMD_RESTRICT_CLIENT_METADATA: %w (expected a boolean)", err)
-					}
-					cimdRestrictClientMetadata = parsed
-				}
-			}
-
-			cimdPreRegisteredClientMetadata, err := parseCIMDPreRegisteredClientMetadata(os.Getenv(cimdPreRegisteredClientMetadataEnv))
-			if err != nil {
-				return err
-			}
-
-			// SSO allow private IPs env var - only apply if flag was not explicitly set
 			if !cmd.Flags().Changed("sso-allow-private-ips") {
-				if envVal := os.Getenv("SSO_ALLOW_PRIVATE_IPS"); envVal != "" {
-					if parsed, err := strconv.ParseBool(envVal); err == nil {
-						ssoAllowPrivateIPs = parsed
-					} else {
-						slog.Warn("invalid SSO_ALLOW_PRIVATE_IPS value, using default", //nolint:gosec // G706: env var from operator, not end-user input
-							"value", envVal,
-							"default", ssoAllowPrivateIPs,
-							"error", err)
-					}
-				}
+				loadBoolEnv(&oauth.ssoAllowPrivateIPs, "SSO_ALLOW_PRIVATE_IPS")
 			}
 
 			// Security warning: CLI password flags may be visible in process listings
 			if cmd.Flags().Changed("valkey-password") {
 				slog.Warn("valkey password provided via CLI flag",
 					"warning", "password may be visible in process listings (ps aux)",
-					"recommendation", "use the VALKEY_PASSWORD environment variable instead")
+					"recommendation", "use the OAUTH_VALKEY_PASSWORD environment variable instead")
+			}
+
+			var oauthSettings oauthconfig.Settings
+			if enableOAuth && transport == transportStreamableHTTP {
+				logDeprecatedPrivateIPSettings(slog.Default(), &oauth)
+				var err error
+				if oauthSettings, err = loadOAuthSettings(&oauth, cmd.Flags().Changed, slog.Default()); err != nil {
+					return fmt.Errorf("OAuth configuration: %w", err)
+				}
 			}
 
 			config := ServeConfig{
@@ -390,42 +288,11 @@ Downstream OAuth (--downstream-oauth):
 				},
 				AuthToken: os.Getenv(authTokenEnv),
 				OAuth: OAuthServeConfig{
-					Enabled:                            enableOAuth,
-					BaseURL:                            oauthBaseURL,
-					Provider:                           oauthProvider,
-					GoogleClientID:                     googleClientID,
-					GoogleClientSecret:                 googleClientSecret,
-					DexIssuerURL:                       dexIssuerURL,
-					DexClientID:                        dexClientID,
-					DexClientSecret:                    dexClientSecret,
-					DexConnectorID:                     dexConnectorID,
-					DexCAFile:                          dexCAFile,
-					DexKubernetesAuthenticatorClientID: dexKubernetesAuthenticatorClientID,
-					DisableStreaming:                   disableStreaming,
-					InitialAccessToken:                 initialAccessToken,
-					AllowPublicRegistration:            allowPublicRegistration,
-					MaxClientsPerIP:                    maxClientsPerIP,
-					EncryptionKey:                      oauthEncryptionKey,
-					TLSCertFile:                        tlsCertFile,
-					TLSKeyFile:                         tlsKeyFile,
-					Storage:                            storageConfig,
-					RedirectURISecurity: RedirectURISecurityConfig{
-						AllowPrivateIPRedirectURIs:         allowPrivateIPRedirectURIs,
-						PrivateIPRedirectURIHosts:          privateIPRedirectURIHosts,
-						AllowLinkLocalRedirectURIs:         allowLinkLocalRedirectURIs,
-						DisableDNSValidation:               disableDNSValidation,
-						DisableDNSValidationStrict:         disableDNSValidationStrict,
-						DisableAuthorizationTimeValidation: disableAuthorizationTimeValidation,
-					},
-					TrustedPublicRegistrationSchemes: trustedPublicRegistrationSchemes,
-					DisableStrictSchemeMatching:      disableStrictSchemeMatching,
-					EnableCIMD:                       enableCIMD,
-					CIMDAllowPrivateIPs:              cimdAllowPrivateIPs,
-					CIMDPrivateIPHosts:               cimdPrivateIPHosts,
-					CIMDPreRegisteredClientMetadata:  cimdPreRegisteredClientMetadata,
-					CIMDRestrictClientMetadata:       cimdRestrictClientMetadata,
-					TrustedAudiences:                 trustedAudiences,
-					SSOAllowPrivateIPs:               ssoAllowPrivateIPs,
+					Enabled:          enableOAuth,
+					DisableStreaming: disableStreaming,
+					TLSCertFile:      tlsCertFile,
+					TLSKeyFile:       tlsKeyFile,
+					Settings:         oauthSettings,
 				},
 				DownstreamOAuth: downstreamOAuth,
 				Metrics: MetricsServeConfig{
@@ -466,26 +333,26 @@ Downstream OAuth (--downstream-oauth):
 
 	// OAuth flags
 	cmd.Flags().BoolVar(&enableOAuth, "enable-oauth", false, "Enable OAuth 2.1 authentication (for HTTP transports)")
-	cmd.Flags().StringVar(&oauthBaseURL, "oauth-base-url", "", "OAuth base URL (e.g., https://mcp.example.com)")
-	cmd.Flags().StringVar(&oauthProvider, "oauth-provider", OAuthProviderDex, fmt.Sprintf("OAuth provider: %s or %s (default: %s)", OAuthProviderDex, OAuthProviderGoogle, OAuthProviderDex))
-	cmd.Flags().StringVar(&googleClientID, "google-client-id", "", "Google OAuth Client ID (can also be set via GOOGLE_CLIENT_ID env var)")
-	cmd.Flags().StringVar(&googleClientSecret, "google-client-secret", "", "Google OAuth Client Secret (can also be set via GOOGLE_CLIENT_SECRET env var)")
-	cmd.Flags().StringVar(&dexIssuerURL, "dex-issuer-url", "", "Dex OIDC issuer URL (can also be set via DEX_ISSUER_URL env var)")
-	cmd.Flags().StringVar(&dexClientID, "dex-client-id", "", "Dex OAuth Client ID (can also be set via DEX_CLIENT_ID env var)")
-	cmd.Flags().StringVar(&dexClientSecret, "dex-client-secret", "", "Dex OAuth Client Secret (can also be set via DEX_CLIENT_SECRET env var)")
-	cmd.Flags().StringVar(&dexConnectorID, "dex-connector-id", "", "Dex connector ID to bypass connector selection (optional, can also be set via DEX_CONNECTOR_ID env var)")
-	cmd.Flags().StringVar(&dexCAFile, "dex-ca-file", "", "Path to CA certificate file for Dex TLS verification. Applies to the Dex provider client and, passed explicitly to mcp-oauth, to the SSO forwarded-ID-token JWKS validation when --sso-allow-private-ips is set. (optional, can also be set via DEX_CA_FILE env var)")
-	cmd.Flags().StringVar(&dexKubernetesAuthenticatorClientID, "dex-k8s-authenticator-client-id", "", "Dex client ID for Kubernetes API authentication (enables cross-client audience, can also be set via DEX_K8S_AUTHENTICATOR_CLIENT_ID env var)")
+	cmd.Flags().StringVar(&oauth.baseURL, "oauth-base-url", "", "OAuth base URL (e.g., https://mcp.example.com)")
+	cmd.Flags().StringVar(&oauth.provider, "oauth-provider", OAuthProviderDex, fmt.Sprintf("OAuth provider: %s or %s (default: %s)", OAuthProviderDex, OAuthProviderGoogle, OAuthProviderDex))
+	cmd.Flags().StringVar(&oauth.googleClientID, "google-client-id", "", "Google OAuth Client ID (can also be set via GOOGLE_CLIENT_ID env var)")
+	cmd.Flags().StringVar(&oauth.googleClientSecret, "google-client-secret", "", "Google OAuth Client Secret (can also be set via GOOGLE_CLIENT_SECRET env var)")
+	cmd.Flags().StringVar(&oauth.dexIssuerURL, "dex-issuer-url", "", "Dex OIDC issuer URL (can also be set via DEX_ISSUER_URL env var)")
+	cmd.Flags().StringVar(&oauth.dexClientID, "dex-client-id", "", "Dex OAuth Client ID (can also be set via DEX_CLIENT_ID env var)")
+	cmd.Flags().StringVar(&oauth.dexClientSecret, "dex-client-secret", "", "Dex OAuth Client Secret (can also be set via DEX_CLIENT_SECRET env var)")
+	cmd.Flags().StringVar(&oauth.dexConnectorID, "dex-connector-id", "", "Dex connector ID to bypass connector selection (optional, can also be set via DEX_CONNECTOR_ID env var)")
+	cmd.Flags().StringVar(&oauth.dexCAFile, "dex-ca-file", "", "Path to CA certificate file for Dex TLS verification. Applies to the Dex provider client and, passed explicitly to mcp-oauth, to the SSO forwarded-ID-token JWKS validation when --sso-allow-private-ips is set. (optional, can also be set via DEX_CA_FILE env var)")
+	cmd.Flags().StringVar(&oauth.dexKubernetesAuthenticatorClientID, "dex-k8s-authenticator-client-id", "", "Dex client ID for Kubernetes API authentication (enables cross-client audience, can also be set via DEX_K8S_AUTHENTICATOR_CLIENT_ID env var)")
 	cmd.Flags().BoolVar(&disableStreaming, "disable-streaming", false, "Disable streaming for streamable-http transport")
-	cmd.Flags().StringVar(&initialAccessToken, "initial-access-token", "", "OAuth initial access token authorizing client registration (or OAUTH_INITIAL_ACCESS_TOKEN)")
-	cmd.Flags().StringVar(&registrationToken, "registration-token", "", "Deprecated: use --initial-access-token or OAUTH_INITIAL_ACCESS_TOKEN")
-	cmd.Flags().BoolVar(&allowPublicRegistration, "allow-public-registration", false, "Allow unauthenticated OAuth client registration (NOT RECOMMENDED for production)")
+	cmd.Flags().StringVar(&oauth.initialAccessToken, "initial-access-token", "", "OAuth initial access token authorizing client registration (or OAUTH_INITIAL_ACCESS_TOKEN)")
+	cmd.Flags().StringVar(&oauth.registrationToken, "registration-token", "", "Deprecated: use --initial-access-token or OAUTH_INITIAL_ACCESS_TOKEN")
+	cmd.Flags().BoolVar(&oauth.allowPublicRegistration, "allow-public-registration", false, "Allow unauthenticated OAuth client registration (NOT RECOMMENDED for production)")
 	cmd.Flags().Bool("allow-insecure-auth-without-state", false, "No effect")
 	_ = cmd.Flags().MarkDeprecated("allow-insecure-auth-without-state", "it has no effect: clients may omit state and PKCE S256 is always required; remove it")
 	cmd.Flags().Bool(flagAllowPrivateOAuthURLs, false, "Deprecated: has no effect")
 	_ = cmd.Flags().MarkDeprecated(flagAllowPrivateOAuthURLs, allowPrivateOAuthURLsDeprecation)
-	cmd.Flags().IntVar(&maxClientsPerIP, "max-clients-per-ip", 10, "Maximum number of OAuth clients that can be registered per IP address")
-	cmd.Flags().StringVar(&oauthEncryptionKey, "oauth-encryption-key", "", "AES-256 encryption key for token encryption (32 bytes, can also be set via OAUTH_ENCRYPTION_KEY env var)")
+	cmd.Flags().IntVar(&oauth.maxClientsPerIP, "max-clients-per-ip", 10, "Maximum number of OAuth clients that can be registered per IP address")
+	cmd.Flags().StringVar(&oauth.encryptionKey, "oauth-encryption-key", "", "AES-256 encryption key for token encryption (32 bytes, can also be set via OAUTH_ENCRYPTION_KEY env var)")
 	cmd.Flags().BoolVar(&downstreamOAuth, "downstream-oauth", false, "Use OAuth access tokens for downstream Kubernetes API authentication (requires --enable-oauth and --in-cluster)")
 
 	// TLS flags for HTTPS support
@@ -493,13 +360,13 @@ Downstream OAuth (--downstream-oauth):
 	cmd.Flags().StringVar(&tlsKeyFile, "tls-key-file", "", "Path to TLS private key file (PEM format). If provided with --tls-cert-file, enables HTTPS")
 
 	// OAuth storage flags
-	cmd.Flags().StringVar(&oauthStorageType, "oauth-storage-type", "memory", "OAuth token storage type: memory or valkey (can also be set via OAUTH_STORAGE_TYPE env var)")
-	cmd.Flags().StringVar(&valkeyURL, "valkey-url", "", "Valkey server address (e.g., valkey.namespace.svc:6379, can also be set via VALKEY_URL env var)")
-	cmd.Flags().StringVar(&valkeyUsername, "valkey-username", "", "Valkey ACL username; empty authenticates as default (can also be set via VALKEY_USERNAME env var)")
-	cmd.Flags().StringVar(&valkeyPassword, "valkey-password", "", "Valkey authentication password (can also be set via VALKEY_PASSWORD env var)")
-	cmd.Flags().BoolVar(&valkeyTLS, "valkey-tls", false, "Enable TLS for Valkey connections (can also be set via VALKEY_TLS_ENABLED env var)")
-	cmd.Flags().StringVar(&valkeyKeyPrefix, "valkey-key-prefix", "mcp:", "Prefix for all Valkey keys (can also be set via VALKEY_KEY_PREFIX env var)")
-	cmd.Flags().IntVar(&valkeyDB, "valkey-db", 0, "Valkey database number (can also be set via VALKEY_DB env var)")
+	cmd.Flags().StringVar(&oauth.storageType, "oauth-storage-type", "memory", "OAuth token storage type: memory or valkey (can also be set via OAUTH_STORAGE_TYPE env var)")
+	cmd.Flags().StringVar(&oauth.valkeyURL, "valkey-url", "", "Valkey server address (e.g., valkey.namespace.svc:6379, can also be set via VALKEY_URL env var)")
+	cmd.Flags().StringVar(&oauth.valkeyUsername, "valkey-username", "", "Valkey ACL username; empty authenticates as default (can also be set via VALKEY_USERNAME env var)")
+	cmd.Flags().StringVar(&oauth.valkeyPassword, "valkey-password", "", "Valkey authentication password (can also be set via VALKEY_PASSWORD env var)")
+	cmd.Flags().BoolVar(&oauth.valkeyTLS, "valkey-tls", false, "Enable TLS for Valkey connections (can also be set via VALKEY_TLS_ENABLED env var)")
+	cmd.Flags().StringVar(&oauth.valkeyKeyPrefix, "valkey-key-prefix", "mcp:", "Prefix for all Valkey keys (can also be set via VALKEY_KEY_PREFIX env var)")
+	cmd.Flags().IntVar(&oauth.valkeyDB, "valkey-db", 0, "Valkey database number (can also be set via VALKEY_DB env var)")
 
 	// Redirect URI security flags (all default to secure values)
 	// Use --disable-* flags to explicitly opt-out of security features
@@ -507,59 +374,28 @@ Downstream OAuth (--downstream-oauth):
 	_ = cmd.Flags().MarkDeprecated("disable-production-mode", "remove it: loopback redirect URIs need no setting and non-loopback HTTP redirect URIs are refused; this flag will be removed in v1.15.0 (2027-02-17)")
 	cmd.Flags().Bool("allow-localhost-redirect-uris", false, "No effect")
 	_ = cmd.Flags().MarkDeprecated("allow-localhost-redirect-uris", "it has no effect: loopback redirect URIs are always allowed on any port (RFC 8252 §7.3); remove it before v1.15.0 (2027-02-17)")
-	cmd.Flags().BoolVar(&allowPrivateIPRedirectURIs, "allow-private-ip-redirect-uris", false, "Deprecated: list the hosts in --private-ip-redirect-uri-hosts instead. Allow browser redirects to private IP addresses (10.x, 172.16.x, 192.168.x) on every host")
-	cmd.Flags().StringSliceVar(&privateIPRedirectURIHosts, "private-ip-redirect-uri-hosts", nil, "Exact HTTPS redirect hosts permitted to resolve to private addresses")
-	cmd.Flags().BoolVar(&allowLinkLocalRedirectURIs, "allow-link-local-redirect-uris", false, "Allow browser redirects to link-local addresses (169.254.x.x)")
-	cmd.Flags().BoolVar(&disableDNSValidation, "disable-dns-validation", false, "Disable DNS validation of redirect URI hostnames. WARNING: Allows DNS rebinding attacks")
-	cmd.Flags().BoolVar(&disableDNSValidationStrict, "disable-dns-validation-strict", false, "Disable fail-closed DNS validation (allow registration on DNS failures). WARNING: Validation bypass risk")
-	cmd.Flags().BoolVar(&disableAuthorizationTimeValidation, "disable-authorization-time-validation", false, "Disable redirect URI validation at authorization time. WARNING: Allows TOCTOU attacks")
+	cmd.Flags().BoolVar(&oauth.allowPrivateIPRedirectURIs, "allow-private-ip-redirect-uris", false, "Deprecated: list the hosts in --private-ip-redirect-uri-hosts instead. Allow browser redirects to private IP addresses (10.x, 172.16.x, 192.168.x) on every host")
+	cmd.Flags().StringSliceVar(&oauth.privateIPRedirectURIHosts, "private-ip-redirect-uri-hosts", nil, "Exact HTTPS redirect hosts permitted to resolve to private addresses")
+	cmd.Flags().BoolVar(&oauth.allowLinkLocalRedirectURIs, "allow-link-local-redirect-uris", false, "Allow browser redirects to link-local addresses (169.254.x.x)")
+	cmd.Flags().BoolVar(&oauth.disableDNSValidation, "disable-dns-validation", false, "Disable DNS validation of redirect URI hostnames. WARNING: Allows DNS rebinding attacks")
+	cmd.Flags().BoolVar(&oauth.disableDNSValidationStrict, "disable-dns-validation-strict", false, "Disable fail-closed DNS validation (allow registration on DNS failures). WARNING: Validation bypass risk")
+	cmd.Flags().BoolVar(&oauth.disableAuthorizationTimeValidation, "disable-authorization-time-validation", false, "Disable redirect URI validation at authorization time. WARNING: Allows TOCTOU attacks")
 
 	// Trusted scheme registration for Cursor/VSCode compatibility
-	cmd.Flags().StringSliceVar(&trustedPublicRegistrationSchemes, "trusted-public-registration-schemes", nil, "URI schemes allowed for unauthenticated client registration (e.g., cursor,vscode). Best for internal/dev deployments. Must conform to RFC 3986 scheme syntax")
-	cmd.Flags().BoolVar(&disableStrictSchemeMatching, "disable-strict-scheme-matching", false, "Allow mixed redirect URI schemes with trusted scheme registration. WARNING: Reduces security")
+	cmd.Flags().StringSliceVar(&oauth.trustedPublicRegistrationSchemes, "trusted-public-registration-schemes", nil, "URI schemes allowed for unauthenticated client registration (e.g., cursor,vscode). Best for internal/dev deployments. Must conform to RFC 3986 scheme syntax")
+	cmd.Flags().BoolVar(&oauth.disableStrictSchemeMatching, "disable-strict-scheme-matching", false, "Allow mixed redirect URI schemes with trusted scheme registration. WARNING: Reduces security")
 
 	// CIMD (Client ID Metadata Documents) - MCP 2025-11-25
-	cmd.Flags().BoolVar(&enableCIMD, "enable-cimd", true, "Enable Client ID Metadata Documents (CIMD) per MCP 2025-11-25. Allows clients to use HTTPS URLs as client identifiers (can also be set via ENABLE_CIMD env var)")
-	cmd.Flags().BoolVar(&cimdAllowPrivateIPs, "cimd-allow-private-ips", false, "Deprecated: pin the clients in "+cimdPreRegisteredClientMetadataEnv+" instead. Allow CIMD metadata URLs to resolve to private IPs (SSRF risk; can also be set via CIMD_ALLOW_PRIVATE_IPS env var)")
-	cmd.Flags().StringSliceVar(&cimdPrivateIPHosts, "cimd-private-ip-hosts", nil, "Deprecated: pin the clients in "+cimdPreRegisteredClientMetadataEnv+" instead. Exact CIMD hosts permitted to resolve to private addresses")
-	cmd.Flags().BoolVar(&cimdRestrictClientMetadata, "cimd-restrict-client-metadata", false, "Refuse every URL client_id that is not pinned in "+cimdPreRegisteredClientMetadataEnv+", without fetching it (can also be set via CIMD_RESTRICT_CLIENT_METADATA env var)")
+	cmd.Flags().BoolVar(&oauth.enableCIMD, "enable-cimd", true, "Enable Client ID Metadata Documents (CIMD) per MCP 2025-11-25. Allows clients to use HTTPS URLs as client identifiers (can also be set via ENABLE_CIMD env var)")
+	cmd.Flags().BoolVar(&oauth.cimdAllowPrivateIPs, "cimd-allow-private-ips", false, "Deprecated: pin the clients in "+cimdPreRegisteredClientMetadataEnv+" instead. Allow CIMD metadata URLs to resolve to private IPs (SSRF risk; can also be set via CIMD_ALLOW_PRIVATE_IPS env var)")
+	cmd.Flags().StringSliceVar(&oauth.cimdPrivateIPHosts, "cimd-private-ip-hosts", nil, "Deprecated: pin the clients in "+cimdPreRegisteredClientMetadataEnv+" instead. Exact CIMD hosts permitted to resolve to private addresses")
+	cmd.Flags().BoolVar(&oauth.cimdRestrictClientMetadata, "cimd-restrict-client-metadata", false, "Refuse every URL client_id that is not pinned in "+cimdPreRegisteredClientMetadataEnv+", without fetching it (can also be set via CIMD_RESTRICT_CLIENT_METADATA env var)")
 
 	// Trusted audiences for SSO token forwarding from aggregators
-	cmd.Flags().StringSliceVar(&trustedAudiences, "oauth-trusted-audiences", nil, "Client IDs whose tokens are accepted for SSO (e.g., muster-client). Enables token forwarding from trusted aggregators (can also be set via OAUTH_TRUSTED_AUDIENCES env var as comma-separated list)")
-	cmd.Flags().BoolVar(&ssoAllowPrivateIPs, "sso-allow-private-ips", false, "Allow JWKS endpoints (for SSO token validation) to resolve to private IPs. Required when your IdP (e.g., Dex) runs on an internal network. (SSRF risk; internal deployments only, can also be set via SSO_ALLOW_PRIVATE_IPS env var)")
+	cmd.Flags().StringSliceVar(&oauth.trustedAudiences, "oauth-trusted-audiences", nil, "Client IDs whose tokens are accepted for SSO (e.g., muster-client). Enables token forwarding from trusted aggregators (can also be set via OAUTH_TRUSTED_AUDIENCES env var as comma-separated list)")
+	cmd.Flags().BoolVar(&oauth.ssoAllowPrivateIPs, "sso-allow-private-ips", false, "Allow JWKS endpoints (for SSO token validation) to resolve to private IPs. Required when your IdP (e.g., Dex) runs on an internal network. (SSRF risk; internal deployments only, can also be set via SSO_ALLOW_PRIVATE_IPS env var)")
 
 	return cmd
-}
-
-// validateEncryptionKey validates an AES-256 encryption key for security weaknesses
-func validateEncryptionKey(key []byte) error {
-	if len(key) != 32 {
-		return fmt.Errorf("encryption key must be exactly 32 bytes, got %d bytes", len(key))
-	}
-
-	// Check for all-zero key
-	allZero := true
-	for _, b := range key {
-		if b != 0 {
-			allZero = false
-			break
-		}
-	}
-	if allZero {
-		return fmt.Errorf("encryption key is all zeros - use a cryptographically secure random key (openssl rand -base64 32)")
-	}
-
-	// Check for repeated patterns (simple entropy check)
-	// Count unique bytes - a good key should have high entropy
-	uniqueBytes := make(map[byte]bool)
-	for _, b := range key {
-		uniqueBytes[b] = true
-	}
-	if len(uniqueBytes) < 16 {
-		return fmt.Errorf("encryption key appears to have low entropy (only %d unique bytes) - use a cryptographically secure random key (openssl rand -base64 32)", len(uniqueBytes))
-	}
-
-	return nil
 }
 
 func initLogging(ctx context.Context, debug bool) (*slog.Logger, tklogging.Shutdown, error) {
@@ -592,12 +428,6 @@ func runServe(config ServeConfig) error {
 		}
 	}()
 	slog.SetDefault(logger)
-	if config.OAuth.RegistrationToken != "" {
-		logger.Warn("DEPRECATED: OAuthServeConfig.RegistrationToken is set; use InitialAccessToken")
-		if config.OAuth.InitialAccessToken == "" {
-			config.OAuth.InitialAccessToken = config.OAuth.RegistrationToken
-		}
-	}
 
 	if err := validateHTTPAuth(config); err != nil {
 		return err
@@ -1043,238 +873,56 @@ func runServe(config ServeConfig) error {
 	case transportStreamableHTTP:
 		slog.Info("starting MCP Kubernetes server", "transport", config.Transport)
 		if config.OAuth.Enabled {
-			// Get OAuth credentials from env vars if not provided via flags
-			loadEnvIfEmpty(&config.OAuth.GoogleClientID, "GOOGLE_CLIENT_ID")
-			loadEnvIfEmpty(&config.OAuth.GoogleClientSecret, "GOOGLE_CLIENT_SECRET")
-			loadEnvIfEmpty(&config.OAuth.DexIssuerURL, "DEX_ISSUER_URL")
-			loadEnvIfEmpty(&config.OAuth.DexClientID, "DEX_CLIENT_ID")
-			loadEnvIfEmpty(&config.OAuth.DexClientSecret, "DEX_CLIENT_SECRET")
-			loadEnvIfEmpty(&config.OAuth.DexConnectorID, "DEX_CONNECTOR_ID")
-			loadEnvIfEmpty(&config.OAuth.DexCAFile, "DEX_CA_FILE")
-			loadEnvIfEmpty(&config.OAuth.DexKubernetesAuthenticatorClientID, "DEX_K8S_AUTHENTICATOR_CLIENT_ID")
-			loadEnvIfEmpty(&config.OAuth.EncryptionKey, "OAUTH_ENCRYPTION_KEY")
-			// Note: Valkey storage and CIMD env vars are loaded in RunE closure where cmd is available
-
-			// Load trusted audiences from environment variable if not set via flag
-			if len(config.OAuth.TrustedAudiences) == 0 {
-				if envVal := os.Getenv("OAUTH_TRUSTED_AUDIENCES"); envVal != "" {
-					config.OAuth.TrustedAudiences = splitAndTrimAudiences(envVal)
-				}
+			settings := config.OAuth.Settings
+			if settings.Server == nil {
+				return fmt.Errorf("OAuth is enabled but its settings were not loaded (set OAUTH_ISSUER and the provider's OAUTH_* variables)")
 			}
 
-			// Validate OAuth configuration
-			if config.OAuth.BaseURL == "" {
-				return fmt.Errorf("--oauth-base-url is required when --enable-oauth is set")
-			}
-			// Validate OAuth base URL (allows localhost for development, but requires HTTPS for production)
-			if err := validateOAuthBaseURL(config.OAuth.BaseURL); err != nil {
+			if err := validateTLSFiles(config.OAuth.TLSCertFile, config.OAuth.TLSKeyFile); err != nil {
 				return err
 			}
 
-			// Validate TLS configuration - both cert and key must be provided together
-			if (config.OAuth.TLSCertFile != "" && config.OAuth.TLSKeyFile == "") ||
-				(config.OAuth.TLSCertFile == "" && config.OAuth.TLSKeyFile != "") {
-				return fmt.Errorf("both --tls-cert-file and --tls-key-file must be provided together for HTTPS")
+			if settings.Dex != nil && settings.Dex.AudienceResolver != nil && !config.DownstreamOAuth {
+				slog.Warn("Dex cross-client audiences are configured but downstream OAuth is disabled; the audience tokens will be requested but not used for Kubernetes API authentication",
+					"hint", "enable --downstream-oauth to use OAuth tokens for Kubernetes API authentication")
 			}
-
-			// Provider-specific validation
-			switch config.OAuth.Provider {
-			case OAuthProviderDex:
-				if config.OAuth.DexIssuerURL == "" {
-					return fmt.Errorf("dex issuer URL is required when using Dex provider (--dex-issuer-url or DEX_ISSUER_URL)")
-				}
-				if err := validateIssuerURL(config.OAuth.DexIssuerURL, "Dex issuer URL"); err != nil {
-					return err
-				}
-				if config.OAuth.DexClientID == "" {
-					return fmt.Errorf("dex client ID is required when using Dex provider (--dex-client-id or DEX_CLIENT_ID)")
-				}
-				if config.OAuth.DexClientSecret == "" {
-					return fmt.Errorf("dex client secret is required when using Dex provider (--dex-client-secret or DEX_CLIENT_SECRET)")
-				}
-				// Validate Kubernetes authenticator client ID format (if provided)
-				if err := validateOAuthClientID(config.OAuth.DexKubernetesAuthenticatorClientID, "Dex Kubernetes authenticator client ID"); err != nil {
-					return err
-				}
-				// Warn if Kubernetes authenticator client ID is set but downstream OAuth is not enabled
-				if config.OAuth.DexKubernetesAuthenticatorClientID != "" && !config.DownstreamOAuth {
-					slog.Warn("Dex Kubernetes authenticator client ID is configured but downstream OAuth is disabled; cross-client audience tokens will be requested but not used for Kubernetes API authentication",
-						"hint", "enable --downstream-oauth to use OAuth tokens for Kubernetes API authentication")
-				}
-			case OAuthProviderGoogle:
-				if config.OAuth.GoogleClientID == "" {
-					return fmt.Errorf("google client ID is required when using Google provider (--google-client-id or GOOGLE_CLIENT_ID)")
-				}
-				if config.OAuth.GoogleClientSecret == "" {
-					return fmt.Errorf("google client secret is required when using Google provider (--google-client-secret or GOOGLE_CLIENT_SECRET)")
-				}
-			default:
-				return fmt.Errorf("unsupported OAuth provider: %s (supported: %s, %s)", config.OAuth.Provider, OAuthProviderDex, OAuthProviderGoogle)
-			}
-
-			// Validate trusted schemes if configured (RFC 3986 compliance)
-			if err := validateTrustedSchemes(config.OAuth.TrustedPublicRegistrationSchemes); err != nil {
-				return fmt.Errorf("invalid trusted public registration scheme: %w", err)
-			}
-
-			// Log security warning when SSO token forwarding is enabled
-			// This is a security-sensitive configuration that operators should be aware of
-			if len(config.OAuth.TrustedAudiences) > 0 {
+			if len(settings.Server.TrustedAudiences) > 0 {
 				slog.Warn("SSO token forwarding enabled: tokens from trusted upstream clients will be accepted",
-					"trusted_audiences", config.OAuth.TrustedAudiences,
-					"security_note", "ensure these client IDs are from services you control and trust")
-
-				// Additional info log when SSO private IPs are configured (mcp-oauth v0.2.40+)
-				if config.OAuth.SSOAllowPrivateIPs {
-					slog.Info("SSO private IP allowance configured",
-						"sso_allow_private_ips", true,
-						"note", "JWKS endpoints on private networks will be allowed for SSO token validation")
-				}
+					"trusted_audiences", settings.Server.TrustedAudiences,
+					"security_note", "ensure only trusted services are listed")
 			}
-
-			// Registration token is required unless:
-			// 1. Public registration is enabled (anyone can register), OR
-			// 2. Trusted schemes are configured (Cursor/VSCode can register without token), OR
-			// 3. CIMD is enabled (clients use HTTPS URLs as client IDs)
-			hasTrustedSchemes := len(config.OAuth.TrustedPublicRegistrationSchemes) > 0
-			cimdEnabled := config.OAuth.EnableCIMD
-			if !config.OAuth.AllowPublicRegistration && config.OAuth.InitialAccessToken == "" && !hasTrustedSchemes && !cimdEnabled {
-				return fmt.Errorf("--initial-access-token is required when public registration is disabled, " +
-					"no trusted schemes are configured, and CIMD is disabled. " +
-					"Either set --initial-access-token, enable --allow-public-registration, " +
-					"configure --trusted-public-registration-schemes, or enable --enable-cimd")
-			}
-
-			if err := validateOAuthEncryption(config.OAuth); err != nil {
-				return err
-			}
-
-			// Prepare encryption key if provided (must be base64 encoded)
-			var encryptionKey []byte
-			if config.OAuth.EncryptionKey != "" {
-				// Decode from base64
-				decoded, err := base64.StdEncoding.DecodeString(config.OAuth.EncryptionKey)
-				if err != nil {
-					return fmt.Errorf("OAuth encryption key must be base64 encoded (use: openssl rand -base64 32): %w", err)
-				}
-
-				// Validate key for security weaknesses
-				if err := validateEncryptionKey(decoded); err != nil {
-					return fmt.Errorf("OAuth encryption key validation failed: %w", err)
-				}
-
-				encryptionKey = decoded
-				slog.Info("OAuth token encryption at rest enabled", "algorithm", "AES-256-GCM")
-			} else {
+			if settings.Encryptor == nil {
 				slog.Warn("OAuth encryption key not set - tokens will be stored unencrypted in memory")
 			}
-
-			// Warn about insecure configuration options
-			if warning := memoryStorageWarning(config.OAuth.Storage.Type); warning != "" {
+			if warning := memoryStorageWarning(settings); warning != "" {
 				slog.Warn(warning,
-					"recommendation", "configure Valkey storage (--oauth-storage-type=valkey) for production, see docs/oauth.md")
+					"recommendation", "configure Valkey storage (OAUTH_STORAGE_BACKEND=valkey) for production, see docs/oauth.md")
 			}
-			if config.OAuth.AllowPublicRegistration {
+			if settings.Server.AllowPublicClientRegistration {
 				slog.Warn("public client registration is enabled - this allows unlimited client registration and may lead to DoS",
-					"recommendation", "set --allow-public-registration=false and use --registration-token")
+					"recommendation", "set OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=false and use OAUTH_INITIAL_ACCESS_TOKEN")
 			}
 			if config.DebugMode {
 				slog.Warn("debug logging is enabled - this may log sensitive information",
 					"recommendation", "disable debug mode in production")
 			}
-			logDeprecatedPrivateIPSettings(slog.Default(), config.OAuth)
 
 			return runOAuthHTTPServer(mcpSrv, config.HTTPAddr, shutdownCtx, server.OAuthConfig{
-				ServiceVersion:                     rootCmd.Version,
-				BaseURL:                            config.OAuth.BaseURL,
-				Provider:                           config.OAuth.Provider,
-				GoogleClientID:                     config.OAuth.GoogleClientID,
-				GoogleClientSecret:                 config.OAuth.GoogleClientSecret,
-				DexIssuerURL:                       config.OAuth.DexIssuerURL,
-				DexClientID:                        config.OAuth.DexClientID,
-				DexClientSecret:                    config.OAuth.DexClientSecret,
-				DexConnectorID:                     config.OAuth.DexConnectorID,
-				DexCAFile:                          config.OAuth.DexCAFile,
-				DexKubernetesAuthenticatorClientID: config.OAuth.DexKubernetesAuthenticatorClientID,
-				DisableStreaming:                   config.OAuth.DisableStreaming,
-				DebugMode:                          config.DebugMode,
-				AllowPublicClientRegistration:      config.OAuth.AllowPublicRegistration,
-				InitialAccessToken:                 config.OAuth.InitialAccessToken,
-				MaxClientsPerIP:                    config.OAuth.MaxClientsPerIP,
-				EncryptionKey:                      encryptionKey,
-				MaxRequestSize:                     config.MaxRequestSize,
-				EnableHSTS:                         os.Getenv("ENABLE_HSTS") == envValueTrue,
-				AllowedOrigins:                     os.Getenv("ALLOWED_ORIGINS"),
-				TLSCertFile:                        config.OAuth.TLSCertFile,
-				TLSKeyFile:                         config.OAuth.TLSKeyFile,
-				InstrumentationProvider:            instrumentationProvider,
-				Storage:                            config.OAuth.Storage,
-				RedirectURISecurity:                config.OAuth.RedirectURISecurity,
-				// Trusted scheme registration for Cursor/VSCode compatibility
-				TrustedPublicRegistrationSchemes: config.OAuth.TrustedPublicRegistrationSchemes,
-				DisableStrictSchemeMatching:      config.OAuth.DisableStrictSchemeMatching,
-				// CIMD (Client ID Metadata Documents) per MCP 2025-11-25
-				EnableCIMD:                      config.OAuth.EnableCIMD,
-				CIMDAllowPrivateIPs:             config.OAuth.CIMDAllowPrivateIPs,
-				CIMDPrivateIPHosts:              config.OAuth.CIMDPrivateIPHosts,
-				CIMDPreRegisteredClientMetadata: config.OAuth.CIMDPreRegisteredClientMetadata,
-				CIMDRestrictClientMetadata:      config.OAuth.CIMDRestrictClientMetadata,
-				// Trusted audiences for SSO token forwarding from upstream aggregators
-				TrustedAudiences:   config.OAuth.TrustedAudiences,
-				SSOAllowPrivateIPs: config.OAuth.SSOAllowPrivateIPs,
+				ServiceVersion:          rootCmd.Version,
+				Settings:                settings,
+				DisableStreaming:        config.OAuth.DisableStreaming,
+				DebugMode:               config.DebugMode,
+				MaxRequestSize:          config.MaxRequestSize,
+				EnableHSTS:              os.Getenv("ENABLE_HSTS") == envValueTrue,
+				AllowedOrigins:          os.Getenv("ALLOWED_ORIGINS"),
+				TLSCertFile:             config.OAuth.TLSCertFile,
+				TLSKeyFile:              config.OAuth.TLSKeyFile,
+				InstrumentationProvider: instrumentationProvider,
 			}, serverContext, config.Metrics)
 		}
 		return runStreamableHTTPServer(mcpSrv, config.HTTPAddr, config.HTTPEndpoint, config.AuthToken, config.MaxRequestSize, shutdownCtx, config.DebugMode, instrumentationProvider, serverContext, config.Metrics)
 	default:
 		return fmt.Errorf("unsupported transport type: %s (supported: stdio, sse, streamable-http)", config.Transport)
-	}
-}
-
-// loadOAuthStorageEnvVars loads OAuth storage configuration from environment variables.
-// Environment variables only override flag values when the flag was not explicitly set.
-// The cmd parameter is used to check if flags were explicitly set by the user.
-func loadOAuthStorageEnvVars(cmd *cobra.Command, config *server.OAuthStorageConfig) {
-	// Storage type - env var only applies if flag was not explicitly set
-	if !cmd.Flags().Changed("oauth-storage-type") {
-		if storageType := os.Getenv("OAUTH_STORAGE_TYPE"); storageType != "" {
-			config.Type = server.OAuthStorageType(storageType)
-		}
-	}
-
-	// Valkey URL - env var only applies if flag was not explicitly set
-	if !cmd.Flags().Changed("valkey-url") {
-		loadEnvIfEmpty(&config.Valkey.URL, "VALKEY_URL")
-	}
-
-	// Valkey Username - env var only applies if flag was not explicitly set
-	if !cmd.Flags().Changed("valkey-username") {
-		loadEnvIfEmpty(&config.Valkey.Username, "VALKEY_USERNAME")
-	}
-
-	// Valkey Password - env var only applies if flag was not explicitly set
-	if !cmd.Flags().Changed("valkey-password") {
-		loadEnvIfEmpty(&config.Valkey.Password, "VALKEY_PASSWORD")
-	}
-
-	// Valkey Key Prefix - env var only applies if flag was not explicitly set
-	if !cmd.Flags().Changed("valkey-key-prefix") {
-		loadEnvIfEmpty(&config.Valkey.KeyPrefix, "VALKEY_KEY_PREFIX")
-	}
-
-	// Valkey TLS - env var only applies if flag was not explicitly set
-	// This properly handles the case where user explicitly sets --valkey-tls=false
-	if !cmd.Flags().Changed("valkey-tls") {
-		if os.Getenv("VALKEY_TLS_ENABLED") == envValueTrue {
-			config.Valkey.TLSEnabled = true
-		}
-	}
-
-	// Valkey DB - env var only applies if flag was not explicitly set
-	// This properly handles the case where user explicitly sets --valkey-db=0
-	if !cmd.Flags().Changed("valkey-db") {
-		if db, ok := parseIntEnv(os.Getenv("VALKEY_DB"), "VALKEY_DB"); ok {
-			config.Valkey.DB = db
-		}
 	}
 }
 

@@ -3,14 +3,13 @@ package cmd
 import (
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/giantswarm/mcp-oauth/providers/oidc"
-	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/server"
 )
@@ -238,145 +237,15 @@ type PrivilegedAccessConfig struct {
 
 // OAuthServeConfig holds OAuth-specific configuration.
 type OAuthServeConfig struct {
-	Enabled                            bool
-	BaseURL                            string
-	Provider                           string // "dex" or "google"
-	GoogleClientID                     string
-	GoogleClientSecret                 string
-	DexIssuerURL                       string
-	DexClientID                        string
-	DexClientSecret                    string
-	DexConnectorID                     string // optional: bypasses connector selection screen
-	DexCAFile                          string // optional: CA certificate file for Dex TLS verification
-	DexKubernetesAuthenticatorClientID string // optional: enables cross-client audience for K8s API auth
-	DisableStreaming                   bool
-	InitialAccessToken                 string
-	// RegistrationToken accepts the deprecated registration token setting.
-	// Use InitialAccessToken instead.
-	RegistrationToken       string
-	AllowPublicRegistration bool
-	MaxClientsPerIP         int
-	EncryptionKey           string
-	TLSCertFile             string
-	TLSKeyFile              string
+	Enabled          bool
+	DisableStreaming bool
+	TLSCertFile      string
+	TLSKeyFile       string
 
-	// Redirect URI Security Configuration
-	// These settings control security validation of redirect URIs during client registration.
-	// All settings default to secure values - operators must explicitly opt-out.
-	RedirectURISecurity RedirectURISecurityConfig
-
-	// TrustedPublicRegistrationSchemes lists URI schemes that are allowed for
-	// unauthenticated client registration. Clients registering with redirect URIs
-	// using ONLY these schemes do NOT need an InitialAccessToken.
-	// This enables Cursor and other MCP clients that don't support registration tokens.
-	//
-	// Security: Custom URI schemes can only be intercepted by the app that registered
-	// the scheme with the OS. However, this has platform-specific limitations and is
-	// most appropriate for internal/development deployments. For high-security production
-	// deployments, use registration tokens instead.
-	//
-	// Schemes must conform to RFC 3986 syntax. Dangerous schemes are blocked.
-	// Example: ["cursor", "vscode", "vscode-insiders", "windsurf"]
-	TrustedPublicRegistrationSchemes []string
-
-	// DisableStrictSchemeMatching allows clients with mixed redirect URI schemes
-	// (e.g., cursor:// AND https://) to register without a token if ANY URI uses
-	// a trusted scheme. Default: false (all URIs must use trusted schemes).
-	// WARNING: Reduces security - only enable if you have specific requirements.
-	DisableStrictSchemeMatching bool
-
-	// EnableCIMD enables Client ID Metadata Documents (CIMD) per MCP 2025-11-25.
-	// When enabled, clients can use HTTPS URLs as client identifiers, and the
-	// authorization server will fetch client metadata from that URL.
-	// This enables decentralized client registration where clients host their
-	// own metadata documents.
-	// Default: true (enabled per MCP 2025-11-25 specification)
-	EnableCIMD bool
-
-	// CIMDAllowPrivateIPs allows CIMD metadata URLs that resolve to private IP addresses
-	// (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 per RFC 1918). This also allows loopback
-	// addresses (127.0.0.0/8, ::1) and link-local addresses.
-	// WARNING: Reduces SSRF protection. Only enable for internal/VPN deployments where
-	// MCP servers legitimately communicate over private networks.
-	//
-	// Use cases:
-	//   - Home lab deployments
-	//   - Air-gapped environments
-	//   - Internal enterprise networks
-	//   - Any deployment where MCP servers communicate over private networks
-	//
-	// Default: false (blocked for security)
-	//
-	// Deprecated: pin the clients in CIMDPreRegisteredClientMetadata.
-	CIMDAllowPrivateIPs bool
-	// Deprecated: pin the clients in CIMDPreRegisteredClientMetadata.
-	CIMDPrivateIPHosts []string
-
-	// CIMDPreRegisteredClientMetadata pins Client ID Metadata Documents. A
-	// pinned client_id is served from this list and its document is never
-	// fetched.
-	CIMDPreRegisteredClientMetadata []oauthserver.ClientMetadata
-	// CIMDRestrictClientMetadata refuses every URL client_id that is not in
-	// CIMDPreRegisteredClientMetadata, before any DNS lookup or request.
-	CIMDRestrictClientMetadata bool
-
-	// TrustedAudiences lists client IDs whose tokens are accepted for SSO.
-	// When upstream aggregators (like muster) forward a user's ID token,
-	// mcp-kubernetes will accept it if the token's audience matches any
-	// entry in this list. This enables Single Sign-On across the MCP ecosystem.
-	//
-	// Security:
-	//   - Only explicitly listed client IDs are trusted
-	//   - Tokens must still be from the configured issuer (Dex/Google)
-	//   - The IdP's cryptographic signature proves token authenticity
-	//
-	// Example: ["muster-client", "another-aggregator"]
-	TrustedAudiences []string
-
-	// SSOAllowPrivateIPs allows JWKS endpoints (used for SSO token validation) that
-	// resolve to private IP addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 per RFC 1918).
-	// This also allows loopback addresses (127.0.0.0/8, ::1) and link-local addresses.
-	//
-	// When TrustedAudiences is configured, mcp-kubernetes validates forwarded ID tokens
-	// by fetching the IdP's JWKS (JSON Web Key Set) to verify signatures. If your IdP
-	// (like Dex) is deployed on a private network, JWKS fetching will fail without this option.
-	//
-	// Use cases:
-	//   - Home lab deployments where Dex runs on an internal network
-	//   - Air-gapped environments
-	//   - Internal enterprise networks
-	//   - Any deployment where the IdP is only accessible over private networks
-	//
-	// WARNING: Reduces SSRF protection. Only enable for internal deployments
-	// that are not exposed to the public internet.
-	//
-	// Default: false (blocked for security)
-	SSOAllowPrivateIPs bool
-
-	// Storage configuration
-	Storage server.OAuthStorageConfig
+	// Settings is mcp-oauth's configuration, read from the OAUTH_* variables
+	// by loadOAuthSettings.
+	Settings oauthconfig.Settings
 }
-
-// RedirectURISecurityConfig is an alias to server.RedirectURISecurityConfig.
-// See server.RedirectURISecurityConfig for field documentation.
-type RedirectURISecurityConfig = server.RedirectURISecurityConfig
-
-// Type aliases for OAuth storage configuration - use server package types directly
-// to avoid duplication and ensure consistency across the codebase.
-type (
-	// OAuthStorageType represents the type of token storage backend.
-	OAuthStorageType = server.OAuthStorageType
-	// OAuthStorageConfig holds configuration for OAuth token storage backend.
-	OAuthStorageConfig = server.OAuthStorageConfig
-	// ValkeyStorageConfig holds configuration for Valkey storage backend.
-	ValkeyStorageConfig = server.ValkeyStorageConfig
-)
-
-// Storage type constants - re-exported from server package for convenience.
-const (
-	OAuthStorageTypeMemory = server.OAuthStorageTypeMemory
-	OAuthStorageTypeValkey = server.OAuthStorageTypeValkey
-)
 
 // loadEnvIfEmpty loads an environment variable into a string pointer if it's empty.
 func loadEnvIfEmpty(target *string, envKey string) {
@@ -385,45 +254,27 @@ func loadEnvIfEmpty(target *string, envKey string) {
 	}
 }
 
-// Configuration errors name the field while issuer syntax belongs to mcp-oauth.
-func validateIssuerURL(issuerURL, fieldName string) error {
-	if err := oidc.ValidateIssuerURL(issuerURL); err != nil {
-		return fmt.Errorf("%s: %w", fieldName, err)
+// loadBoolEnv sets target from a boolean environment variable; an invalid
+// value is logged and leaves target unchanged.
+func loadBoolEnv(target *bool, envKey string) {
+	raw := os.Getenv(envKey)
+	if raw == "" {
+		return
 	}
-	return nil
+	parsed, err := strconv.ParseBool(raw)
+	if err != nil {
+		slog.Warn("invalid boolean environment variable, using default", //nolint:gosec // G706: env var from operator, not end-user input
+			"name", envKey, "value", raw, "default", *target, "error", err)
+		return
+	}
+	*target = parsed
 }
-
-// validOAuthClientIDPattern defines allowed characters for OAuth client IDs.
-// Client IDs should only contain alphanumeric characters, hyphens, underscores, and periods.
-// This is a defensive validation to prevent injection attacks via malformed client IDs.
-var validOAuthClientIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // validURISchemePattern defines valid URI scheme syntax per RFC 3986 Section 3.1.
 // Scheme must start with a letter and be followed by any combination of letters,
 // digits, plus (+), hyphen (-), or period (.).
 // Examples: http, https, cursor, vscode, vscode-insiders, my.app
 var validURISchemePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*$`)
-
-// validateOAuthClientID validates that an OAuth client ID contains only safe characters.
-// This is a defense-in-depth measure - the OAuth provider will also validate client IDs,
-// but we validate early to provide clear error messages and prevent any injection attempts.
-func validateOAuthClientID(clientID, fieldName string) error {
-	if clientID == "" {
-		return nil // Empty is valid (optional field)
-	}
-
-	// Check length bounds (reasonable limits for client IDs)
-	if len(clientID) > 256 {
-		return fmt.Errorf("%s is too long (max 256 characters)", fieldName)
-	}
-
-	// Validate character set
-	if !validOAuthClientIDPattern.MatchString(clientID) {
-		return fmt.Errorf("%s contains invalid characters (allowed: alphanumeric, hyphens, underscores, periods; must start with alphanumeric)", fieldName)
-	}
-
-	return nil
-}
 
 // validateTrustedSchemes validates that all trusted URI schemes conform to RFC 3986 syntax.
 // This is a defense-in-depth measure to ensure only valid scheme names are accepted.
@@ -467,33 +318,12 @@ func validateTrustedSchemes(schemes []string) error {
 	return nil
 }
 
-// validateOAuthBaseURL validates the OAuth base URL, allowing plain HTTP on
-// loopback hosts for local development.
-func validateOAuthBaseURL(baseURL string) error {
-	if baseURL == "" {
-		return fmt.Errorf("OAuth base URL cannot be empty")
+// validateTLSFiles refuses a certificate without its key or a key without
+// its certificate.
+func validateTLSFiles(certFile, keyFile string) error {
+	if (certFile == "") != (keyFile == "") {
+		return fmt.Errorf("both --tls-cert-file and --tls-key-file must be provided together for HTTPS")
 	}
-
-	parsedURL, err := url.Parse(baseURL)
-	if err != nil {
-		return fmt.Errorf("OAuth base URL must be a valid URL: %w", err)
-	}
-
-	// Require HTTPS for non-localhost addresses
-	if parsedURL.Scheme != schemeHTTPS {
-		host := parsedURL.Hostname()
-		// Allow HTTP only for loopback addresses (localhost, 127.0.0.1, ::1)
-		if parsedURL.Scheme == schemeHTTP {
-			if host == "localhost" || host == "127.0.0.1" || host == "::1" {
-				// HTTP localhost is allowed for development
-				return nil
-			}
-			return fmt.Errorf("OAuth base URL must use HTTPS for non-localhost addresses (got: %s). Use HTTPS or localhost for development", baseURL)
-		}
-		return fmt.Errorf("OAuth base URL must use http or https scheme (got: %s)", parsedURL.Scheme)
-	}
-
-	// HTTPS is always allowed (including localhost with HTTPS)
 	return nil
 }
 
@@ -502,24 +332,12 @@ const authTokenEnv = "MCP_KUBERNETES_AUTH_TOKEN" //nolint:gosec // G101: an envi
 
 // memoryStorageWarning returns the startup warning for OAuth with in-memory
 // token storage (the default), or "" for persistent storage.
-func memoryStorageWarning(storageType OAuthStorageType) string {
-	if storageType == OAuthStorageTypeMemory || storageType == "" {
+func memoryStorageWarning(settings oauthconfig.Settings) string {
+	if settings.Valkey == nil {
 		return "OAuth is enabled with in-memory token storage: sessions are lost on every pod restart " +
 			"and rolling update, and are not shared between replicas"
 	}
 	return ""
-}
-
-// validateOAuthEncryption refuses Valkey token storage without an encryption
-// key: the tokens would sit in plaintext in a store other workloads can reach
-// and that outlives the pod. In-memory storage without a key stays possible
-// for development; it only warns.
-func validateOAuthEncryption(config OAuthServeConfig) error {
-	if config.Storage.Type == OAuthStorageTypeValkey && config.EncryptionKey == "" {
-		return fmt.Errorf("OAUTH_ENCRYPTION_KEY (--oauth-encryption-key) is required with valkey storage: " +
-			"tokens would be stored unencrypted in Valkey (generate a key with: openssl rand -base64 32)")
-	}
-	return nil
 }
 
 // validateMaxRequestSize refuses a request size limit that would reject every

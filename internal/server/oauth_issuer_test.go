@@ -43,22 +43,23 @@ func TestOAuthServerConfiguredIssuer(t *testing.T) {
 				}))
 			}))
 			t.Cleanup(providerServer.Close)
-			configuration := OAuthConfig{
-				BaseURL: "https://mcp.example.com", Provider: OAuthProviderDex,
-				DexIssuerURL: providerServer.URL + "/dex", DexClientID: "mcp-kubernetes", DexClientSecret: "fixture",
+			env := map[string]string{
+				"OAUTH_PROVIDER":       OAuthProviderDex,
+				"OAUTH_DEX_ISSUER_URL": providerServer.URL + "/dex", "OAUTH_DEX_CLIENT_ID": "mcp-kubernetes", "OAUTH_DEX_CLIENT_SECRET": "fixture",
 			}
 			if testCase.trustCA {
-				configuration.DexCAFile = filepath.Join(t.TempDir(), "issuer-ca.pem")
+				caFile := filepath.Join(t.TempDir(), "issuer-ca.pem")
 				certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: providerServer.Certificate().Raw})
-				require.NoError(t, os.WriteFile(configuration.DexCAFile, certificate, 0o600))
+				require.NoError(t, os.WriteFile(caFile, certificate, 0o600))
+				env["OAUTH_DEX_CA_FILE"] = caFile
 			}
-			oauthServer, _, err := createOAuthServer(configuration)
+			_, cleanup, err := createOAuthServer(oauthTestConfig(t, env))
 			if testCase.error != "" {
 				require.ErrorContains(t, err, testCase.error)
 				return
 			}
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, oauthServer.Shutdown(context.WithoutCancel(t.Context()))) })
+			t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
 			require.EqualValues(t, 1, requests.Load())
 		})
 	}

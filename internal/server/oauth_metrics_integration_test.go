@@ -47,29 +47,20 @@ func TestOAuthServerMetricsIntegration(t *testing.T) {
 	// Create OAuth server configuration with instrumentation enabled
 	// Note: The mcp-oauth library registers its metrics when the server is created
 	// if InstrumentationConfig.Enabled is true (see oauth_http.go lines 513-520)
-	oauthConfig := OAuthConfig{
-		ServiceVersion:     "1.0.0",
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		// InstrumentationProvider is passed but mcp-oauth uses its own config
-		// The Instrumentation config in createOAuthServer sets:
-		// - Enabled: true
-		// - ServiceName: "mcp-kubernetes"
-		// - MetricsExporter: "prometheus"
-		// This causes mcp-oauth to register metrics to the global Prometheus registry
-	}
+	// createOAuthServer registers mcp-oauth's metrics with the global
+	// Prometheus registry (instrumentation enabled, Prometheus exporter).
+	oauthConfig := oauthTestConfig(t, nil)
+	oauthConfig.ServiceVersion = "1.0.0"
 
 	// Create the OAuth server - this triggers metric registration in mcp-oauth
-	oauthServer, tokenStore, err := createOAuthServer(oauthConfig)
+	oauthServer, cleanup, err := createOAuthServer(oauthConfig)
 	if err != nil {
 		t.Fatalf("Failed to create OAuth server: %v", err)
 	}
-	defer func() { _ = oauthServer.Shutdown(ctx) }()
+	defer func() { _ = cleanup(ctx) }()
 
 	// Verify server was created successfully
-	if oauthServer == nil || tokenStore == nil {
+	if oauthServer == nil || oauthServer.TokenStore() == nil {
 		t.Fatal("OAuth server or token store is nil")
 	}
 

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
+	"github.com/giantswarm/mcp-oauth/storage/valkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,33 +63,8 @@ func TestValidateHTTPAuth(t *testing.T) {
 }
 
 func TestMemoryStorageWarning(t *testing.T) {
-	assert.Contains(t, memoryStorageWarning(OAuthStorageTypeMemory), "in-memory token storage")
-	assert.Contains(t, memoryStorageWarning(""), "in-memory token storage")
-	assert.Empty(t, memoryStorageWarning(OAuthStorageTypeValkey))
-}
-
-func TestValidateOAuthEncryption(t *testing.T) {
-	const key = "c2VjcmV0LWtleS10aGF0LWlzLTMyLWJ5dGVzLWxvbmch"
-	tests := []struct {
-		name    string
-		config  OAuthServeConfig
-		wantErr bool
-	}{
-		{name: "valkey with a key", config: OAuthServeConfig{Storage: OAuthStorageConfig{Type: OAuthStorageTypeValkey}, EncryptionKey: key}},
-		{name: "valkey without a key is refused", config: OAuthServeConfig{Storage: OAuthStorageConfig{Type: OAuthStorageTypeValkey}}, wantErr: true},
-		{name: "memory without a key", config: OAuthServeConfig{Storage: OAuthStorageConfig{Type: OAuthStorageTypeMemory}}},
-		{name: "default storage without a key", config: OAuthServeConfig{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateOAuthEncryption(tt.config)
-			if tt.wantErr {
-				assert.ErrorContains(t, err, "OAUTH_ENCRYPTION_KEY (--oauth-encryption-key) is required with valkey storage")
-				return
-			}
-			assert.NoError(t, err)
-		})
-	}
+	assert.Contains(t, memoryStorageWarning(oauthconfig.Settings{}), "in-memory token storage")
+	assert.Empty(t, memoryStorageWarning(oauthconfig.Settings{Valkey: &valkey.Config{Address: "valkey:6379"}}))
 }
 
 func TestValidateMaxRequestSize(t *testing.T) {

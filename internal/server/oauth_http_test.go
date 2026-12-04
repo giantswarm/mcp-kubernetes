@@ -4,14 +4,22 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/giantswarm/mcp-oauth/handler"
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/providers"
-	"github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/providers/dex"
+	"github.com/giantswarm/mcp-oauth/providers/google"
+	oauthserver "github.com/giantswarm/mcp-oauth/server"
+	"github.com/giantswarm/mcp-oauth/storage/valkey"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/mcp/oauth"
 )
@@ -140,359 +148,112 @@ func TestValidateHTTPSRequirement(t *testing.T) {
 	}
 }
 
-// TestCreateOAuthServer tests OAuth server creation
+// TestCreateOAuthServer tests OAuth server creation from the OAUTH_* settings
 func TestCreateOAuthServer(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:                       "https://mcp.example.com",
-		Provider:                      OAuthProviderGoogle,
-		GoogleClientID:                "test-client-id",
-		GoogleClientSecret:            "test-client-secret",
-		AllowPublicClientRegistration: false,
-		InitialAccessToken:            "test-token",
-		MaxClientsPerIP:               5,
-		EncryptionKey:                 []byte("abcdefghijklmnopqrstuvwxyz012345"), // 32 bytes, high entropy (32 distinct values)
-		DebugMode:                     false,
-		EnableCIMD:                    true, // CIMD enabled per MCP 2025-11-25
-	}
+	oauthServer := newTestOAuthServer(t, map[string]string{
+		"OAUTH_INITIAL_ACCESS_TOKEN": "test-token",
+		"OAUTH_MAX_CLIENTS_PER_IP":   "5",
+		"OAUTH_ENCRYPTION_KEY":       base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyz012345")),
+	})
 
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, tokenStore)
-	assert.NotNil(t, oauthServer.Config)
-	assert.Equal(t, config.BaseURL, oauthServer.Config.Issuer)
-	assert.Equal(t, config.AllowPublicClientRegistration, oauthServer.Config.AllowPublicClientRegistration)
-	assert.Equal(t, config.InitialAccessToken, oauthServer.Config.InitialAccessToken)
-	assert.Equal(t, config.MaxClientsPerIP, oauthServer.Config.MaxClientsPerIP)
-	// CIMD (Client ID Metadata Documents) is configurable, verify it's passed through
-	assert.True(t, oauthServer.Config.EnableClientIDMetadataDocuments, "CIMD should be enabled when configured")
+	require.NotNil(t, oauthServer.TokenStore())
+	require.Equal(t, "https://mcp.example.com", oauthServer.Config.Issuer)
+	require.False(t, oauthServer.Config.AllowPublicClientRegistration)
+	require.Equal(t, "test-token", oauthServer.Config.InitialAccessToken)
+	require.Equal(t, 5, oauthServer.Config.MaxClientsPerIP)
+	require.True(t, oauthServer.Config.EnableClientIDMetadataDocuments)
 }
 
-// TestCreateOAuthServerCIMDDisabled tests OAuth server creation with CIMD disabled
 func TestCreateOAuthServerCIMDDisabled(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		EnableCIMD:         false, // CIMD explicitly disabled
-	}
-
-	oauthServer, _, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.False(t, oauthServer.Config.EnableClientIDMetadataDocuments, "CIMD should be disabled when configured")
+	oauthServer := newTestOAuthServer(t, map[string]string{"OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS": "false"})
+	require.False(t, oauthServer.Config.EnableClientIDMetadataDocuments)
 }
 
-// TestCreateOAuthServerCIMDAllowPrivateIPs tests OAuth server creation with CIMD private IP allowlist
-func TestCreateOAuthServerCIMDAllowPrivateIPs(t *testing.T) {
-	tests := []struct {
-		name                string
-		cimdAllowPrivateIPs bool
-		expectPrivateIPs    bool
-	}{
-		{
-			name:                "CIMD private IPs disabled (default)",
-			cimdAllowPrivateIPs: false,
-			expectPrivateIPs:    false,
-		},
-		{
-			name:                "CIMD private IPs enabled for internal deployments",
-			cimdAllowPrivateIPs: true,
-			expectPrivateIPs:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			config := OAuthConfig{
-				BaseURL:             "https://mcp.example.com",
-				Provider:            OAuthProviderGoogle,
-				GoogleClientID:      "test-client-id",
-				GoogleClientSecret:  "test-client-secret",
-				EnableCIMD:          true,
-				CIMDAllowPrivateIPs: tt.cimdAllowPrivateIPs,
-			}
-
-			oauthServer, _, err := createOAuthServer(config)
-
-			assert.NoError(t, err)
-			assert.NotNil(t, oauthServer)
-			assert.True(t, oauthServer.Config.EnableClientIDMetadataDocuments, "CIMD should be enabled")
-			assert.Equal(t, tt.expectPrivateIPs, oauthServer.Config.AllowPrivateIPClientMetadata, //nolint:staticcheck // SA1019: verifies the compatibility mapping used by current deployments.
-				"AllowPrivateIPClientMetadata should match configuration")
-		})
-	}
-}
-
-// TestCreateOAuthServerWithDefaults tests OAuth server creation with default values
 func TestCreateOAuthServerWithDefaults(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		DebugMode:          false,
-		// MaxClientsPerIP not set - should use default
+	oauthServer := newTestOAuthServer(t, nil)
+	require.NotNil(t, oauthServer.Logger)
+	require.Equal(t, DefaultMaxClientsPerIP, oauthServer.Config.MaxClientsPerIP)
+}
+
+func TestCreateOAuthServerRequiresSettings(t *testing.T) {
+	_, _, err := createOAuthServer(OAuthConfig{})
+	require.ErrorContains(t, err, "settings are required")
+}
+
+func TestCreateOAuthServerRefusesUnencryptedValkey(t *testing.T) {
+	configuration := oauthTestConfig(t, nil)
+	configuration.Settings.Valkey = &valkey.Config{Address: "valkey.invalid:6379"}
+	_, _, err := createOAuthServer(configuration)
+	require.ErrorContains(t, err, "requires encryption")
+}
+
+func TestWithServerDefaults(t *testing.T) {
+	roots := x509.NewCertPool()
+	settings := oauthconfig.Settings{
+		Server: &oauthserver.Config{Issuer: "https://mcp.example.com"},
+		Dex:    &dex.Config{RootCAs: roots},
+		Google: &google.Config{},
+		Valkey: &valkey.Config{Address: "valkey:6379"},
+	}
+	got := withServerDefaults(settings)
+	require.Same(t, roots, got.Server.ClientMetadataRootCAs)
+	require.Equal(t, googleOAuthScopes, got.Google.Scopes)
+	require.True(t, got.Valkey.MigrateFamilyRevocationIndex)
+
+	require.Nil(t, settings.Server.ClientMetadataRootCAs, "the caller's settings stay unchanged")
+	require.Empty(t, settings.Google.Scopes, "the caller's settings stay unchanged")
+	require.False(t, settings.Valkey.MigrateFamilyRevocationIndex, "the caller's settings stay unchanged")
+
+	settings.Google.Scopes = []string{"openid"}
+	require.Equal(t, []string{"openid"}, withServerDefaults(settings).Google.Scopes, "configured scopes are kept")
+}
+
+// TestJWTBearerGrantAdvertisedOnlyWhenConfigured checks that the ID-JAG
+// redemption grant (RFC 7523 jwt-bearer) appears in the authorization server
+// metadata only with JWT access tokens and a trusted IdP Authorization Server.
+func TestJWTBearerGrantAdvertisedOnlyWhenConfigured(t *testing.T) {
+	const jwtBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer" //nolint:gosec // G101: a grant type URN, not a credential
+	grantTypes := func(t *testing.T, env map[string]string) []string {
+		t.Helper()
+		oauthServer := newTestOAuthServer(t, env)
+		response := httptest.NewRecorder()
+		handler.New(oauthServer, oauthServer.Logger).ServeAuthorizationServerMetadata(response,
+			httptest.NewRequest(http.MethodGet, "https://mcp.example.com/.well-known/oauth-authorization-server", nil))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var metadata struct {
+			GrantTypesSupported []string `json:"grant_types_supported"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &metadata))
+		return metadata.GrantTypesSupported
 	}
 
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, tokenStore)
-	assert.NotNil(t, oauthServer.Logger)
-	assert.Equal(t, DefaultMaxClientsPerIP, oauthServer.Config.MaxClientsPerIP)
-}
-
-// TestCreateOAuthServerWithDebugMode tests debug mode logger configuration
-func TestCreateOAuthServerWithDebugMode(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		DebugMode:          true,
-	}
-
-	oauthServer, _, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, oauthServer.Logger)
-}
-
-// TestCreateOAuthServerWithInterstitial tests interstitial configuration
-func TestCreateOAuthServerWithInterstitial(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		Interstitial: &server.InterstitialConfig{
-			Branding: &server.InterstitialBranding{
-				Title:        "Test Title",
-				PrimaryColor: "#4f46e5",
-			},
-		},
-	}
-
-	oauthServer, _, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, oauthServer.Config.Interstitial)
-}
-
-// TestCreateOAuthServerWithDexProvider tests Dex provider creation.
-//
-// Integration Test Requirements:
-// This test requires a live Dex OIDC server for provider initialization.
-// To run integration tests with Dex:
-//  1. Deploy a Dex server with a test connector (e.g., mockCallback or GitHub)
-//  2. Set DEX_ISSUER_URL environment variable to the Dex server URL
-//  3. Configure test client credentials in Dex
-//  4. Run: go test -tags=integration ./internal/server/...
-func TestCreateOAuthServerWithDexProvider(t *testing.T) {
-	t.Skip("Requires live Dex server - run with -tags=integration and configured Dex instance")
-}
-
-// TestCreateOAuthServerWithDexProviderNoConnector tests Dex provider without connector ID.
-//
-// Integration Test Requirements:
-// This test verifies Dex connector selection flow when connectorID is not specified.
-// See TestCreateOAuthServerWithDexProvider for setup requirements.
-func TestCreateOAuthServerWithDexProviderNoConnector(t *testing.T) {
-	t.Skip("Requires live Dex server - run with -tags=integration and configured Dex instance")
-}
-
-// TestCreateOAuthServerWithInvalidProvider tests invalid provider handling
-func TestCreateOAuthServerWithInvalidProvider(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:   "https://mcp.example.com",
-		Provider:  "invalid-provider",
-		DebugMode: false,
-	}
-
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.Error(t, err)
-	assert.Nil(t, oauthServer)
-	assert.Nil(t, tokenStore)
-	assert.Contains(t, err.Error(), "unsupported OAuth provider")
-}
-
-// TestCreateOAuthServerWithMemoryStorage tests explicit memory storage configuration
-func TestCreateOAuthServerWithMemoryStorage(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		Storage: OAuthStorageConfig{
-			Type: OAuthStorageTypeMemory,
-		},
-	}
-
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, tokenStore)
-}
-
-// TestCreateOAuthServerWithDefaultStorage tests default storage (memory) when type is empty
-func TestCreateOAuthServerWithDefaultStorage(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		// Storage.Type not set - should default to memory
-	}
-
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, oauthServer)
-	assert.NotNil(t, tokenStore)
-}
-
-// TestCreateOAuthServerWithInvalidStorageType tests invalid storage type handling
-func TestCreateOAuthServerWithInvalidStorageType(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		Storage: OAuthStorageConfig{
-			Type: "invalid-storage",
-		},
-	}
-
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.Error(t, err)
-	assert.Nil(t, oauthServer)
-	assert.Nil(t, tokenStore)
-	assert.Contains(t, err.Error(), "unsupported OAuth storage type")
-}
-
-// TestCreateOAuthServerWithValkeyMissingURL tests Valkey storage without URL
-func TestCreateOAuthServerWithValkeyMissingURL(t *testing.T) {
-	config := OAuthConfig{
-		BaseURL:            "https://mcp.example.com",
-		Provider:           OAuthProviderGoogle,
-		GoogleClientID:     "test-client-id",
-		GoogleClientSecret: "test-client-secret",
-		Storage: OAuthStorageConfig{
-			Type:   OAuthStorageTypeValkey,
-			Valkey: ValkeyStorageConfig{
-				// URL not set - should error
-			},
-		},
-	}
-
-	oauthServer, tokenStore, err := createOAuthServer(config)
-
-	assert.Error(t, err)
-	assert.Nil(t, oauthServer)
-	assert.Nil(t, tokenStore)
-	assert.Contains(t, err.Error(), "valkey URL is required")
-}
-
-// TestCreateOAuthServerWithValkeyStorage tests Valkey storage configuration.
-//
-// Integration Test Requirements:
-// This test requires a running Valkey/Redis server for actual connection.
-// To run integration tests with Valkey:
-//  1. Run a Valkey server locally: docker run -p 6379:6379 valkey/valkey
-//  2. Run: go test -tags=integration ./internal/server/...
-func TestCreateOAuthServerWithValkeyStorage(t *testing.T) {
-	t.Skip("Requires running Valkey server - run with -tags=integration")
-}
-
-// TestCreateOAuthServerWithValkeyStorageAndTLS tests Valkey with TLS configuration.
-//
-// Integration Test Requirements:
-// This test requires a Valkey server with TLS enabled.
-func TestCreateOAuthServerWithValkeyStorageAndTLS(t *testing.T) {
-	t.Skip("Requires running Valkey server with TLS - run with -tags=integration")
-}
-
-// TestCreateOAuthServerWithValkeyStorageAndEncryption tests Valkey with encryption at rest.
-//
-// Integration Test Requirements:
-// This test requires a running Valkey server.
-func TestCreateOAuthServerWithValkeyStorageAndEncryption(t *testing.T) {
-	t.Skip("Requires running Valkey server - run with -tags=integration")
-}
-
-// TestOAuthStorageTypeConstants verifies the storage type constants
-func TestOAuthStorageTypeConstants(t *testing.T) {
-	assert.Equal(t, OAuthStorageType("memory"), OAuthStorageTypeMemory)
-	assert.Equal(t, OAuthStorageType("valkey"), OAuthStorageTypeValkey)
-}
-
-// TestValkeyStorageConfigDefaults tests ValkeyStorageConfig default values
-func TestValkeyStorageConfigDefaults(t *testing.T) {
-	config := ValkeyStorageConfig{}
-
-	// All fields should be zero values
-	assert.Empty(t, config.URL)
-	assert.Empty(t, config.Password)
-	assert.False(t, config.TLSEnabled)
-	assert.Empty(t, config.KeyPrefix)
-	assert.Equal(t, 0, config.DB)
+	require.NotContains(t, grantTypes(t, nil), jwtBearer)
+	require.Contains(t, grantTypes(t, map[string]string{
+		"OAUTH_ACCESS_TOKEN_FORMAT": "jwt",
+		"OAUTH_TRUSTED_ISSUERS":     `[{"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys","audiences":["https://mcp.example.com"],"idPAuthorizationServer":true}]`,
+	}), jwtBearer)
 }
 
 // TestClientRegistrationRateLimiterConfiguration tests that maxClientsPerIP is properly passed
 // to the client registration rate limiter
 func TestClientRegistrationRateLimiterConfiguration(t *testing.T) {
-	tests := []struct {
+	for _, tt := range []struct {
 		name            string
-		maxClientsPerIP int
+		maxClientsPerIP string
 		expectedMax     int
 	}{
-		{
-			name:            "custom maxClientsPerIP",
-			maxClientsPerIP: 5,
-			expectedMax:     5,
-		},
-		{
-			name:            "higher maxClientsPerIP",
-			maxClientsPerIP: 25,
-			expectedMax:     25,
-		},
-		{
-			name:            "default maxClientsPerIP (zero value uses default)",
-			maxClientsPerIP: 0,
-			expectedMax:     DefaultMaxClientsPerIP,
-		},
-	}
-
-	for _, tt := range tests {
+		{name: "custom maxClientsPerIP", maxClientsPerIP: "5", expectedMax: 5},
+		{name: "higher maxClientsPerIP", maxClientsPerIP: "25", expectedMax: 25},
+		{name: "default maxClientsPerIP", expectedMax: DefaultMaxClientsPerIP},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			config := OAuthConfig{
-				BaseURL:            "https://mcp.example.com",
-				Provider:           OAuthProviderGoogle,
-				GoogleClientID:     "test-client-id",
-				GoogleClientSecret: "test-client-secret",
-				MaxClientsPerIP:    tt.maxClientsPerIP,
+			env := map[string]string{}
+			if tt.maxClientsPerIP != "" {
+				env["OAUTH_MAX_CLIENTS_PER_IP"] = tt.maxClientsPerIP
 			}
-
-			oauthServer, _, err := createOAuthServer(config)
-			assert.NoError(t, err)
-			assert.NotNil(t, oauthServer)
-
-			// Verify the client registration rate limiter is configured
-			assert.NotNil(t, oauthServer.ClientRegistrationRateLimiter, "client registration rate limiter should be set")
-
-			// Get stats to verify configuration
-			stats := oauthServer.ClientRegistrationRateLimiter.GetStats()
-			assert.Equal(t, tt.expectedMax, stats.MaxPerWindow, "maxClientsPerIP should match configured value")
+			oauthServer := newTestOAuthServer(t, env)
+			require.NotNil(t, oauthServer.ClientRegistrationRateLimiter, "client registration rate limiter should be set")
+			require.Equal(t, tt.expectedMax, oauthServer.ClientRegistrationRateLimiter.GetStats().MaxPerWindow)
 		})
 	}
 }
@@ -673,61 +434,4 @@ func TestAccessTokenInjectorMiddleware_NilTokenStoreWithOAuthToken(t *testing.T)
 	// No token should be injected (token store lookup would fail/panic without nil check)
 	_, ok := oauth.GetIDTokenFromContext(capturedCtx)
 	assert.False(t, ok, "No token should be injected when tokenStore is nil")
-}
-
-// TestDexScopesWithKubernetesAuthenticator tests that cross-client audience scope is correctly added
-func TestDexScopesWithKubernetesAuthenticator(t *testing.T) {
-	tests := []struct {
-		name                               string
-		dexKubernetesAuthenticatorClientID string
-		wantAudienceScope                  bool
-		expectedAudienceScope              string
-	}{
-		{
-			name:                               "with kubernetes authenticator client ID",
-			dexKubernetesAuthenticatorClientID: "dex-k8s-authenticator",
-			wantAudienceScope:                  true,
-			expectedAudienceScope:              "audience:server:client_id:dex-k8s-authenticator",
-		},
-		{
-			name:                               "without kubernetes authenticator client ID",
-			dexKubernetesAuthenticatorClientID: "",
-			wantAudienceScope:                  false,
-		},
-		{
-			name:                               "with custom client ID",
-			dexKubernetesAuthenticatorClientID: "my-custom-k8s-client",
-			wantAudienceScope:                  true,
-			expectedAudienceScope:              "audience:server:client_id:my-custom-k8s-client",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Replicate the scope building logic from createOAuthServer
-			scopes := make([]string, len(dexOAuthScopes))
-			copy(scopes, dexOAuthScopes)
-			if tt.dexKubernetesAuthenticatorClientID != "" {
-				audienceScope := "audience:server:client_id:" + tt.dexKubernetesAuthenticatorClientID
-				scopes = append(scopes, audienceScope)
-			}
-
-			// Verify base scopes are always present
-			assert.Contains(t, scopes, "openid")
-			assert.Contains(t, scopes, "groups")
-			assert.Contains(t, scopes, "email")
-			assert.Contains(t, scopes, "profile")
-
-			// Verify audience scope based on configuration
-			if tt.wantAudienceScope {
-				assert.Contains(t, scopes, tt.expectedAudienceScope)
-				assert.Len(t, scopes, len(dexOAuthScopes)+1, "should have base scopes plus audience scope")
-			} else {
-				assert.Len(t, scopes, len(dexOAuthScopes), "should only have base scopes")
-				for _, scope := range scopes {
-					assert.NotContains(t, scope, "audience:server:client_id:")
-				}
-			}
-		})
-	}
 }
