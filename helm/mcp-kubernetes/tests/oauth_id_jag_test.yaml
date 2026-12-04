@@ -107,3 +107,33 @@ tests:
               - {kty: EC, crv: P-256, x: f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU, y: x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0, d: private}
     asserts:
       - failedTemplate: {}
+
+  - it: lets the Dex host's key set resolve to a private address with sso.allowPrivateIPs
+    set:
+      mcpKubernetes.oauth.accessTokenFormat: jwt
+      mcpKubernetes.oauth.dex.idJAG.enabled: true
+      mcpKubernetes.oauth.sso.allowPrivateIPs: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"allowPrivateIPJWKSHosts":["dex.example.com"],"audiences":["https://mcp.example.com"],"idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
+
+  - it: lists the host of a separate Dex JWKS endpoint too
+    set:
+      mcpKubernetes.oauth.accessTokenFormat: jwt
+      mcpKubernetes.oauth.dex.idJAG.enabled: true
+      mcpKubernetes.oauth.dex.idJAG.jwksURI: https://dex.internal:5556/keys
+      mcpKubernetes.oauth.sso.allowPrivateIPs: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"allowPrivateIPJWKSHosts":["dex.example.com","dex.internal"],"audiences":["https://mcp.example.com"],"idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.internal:5556/keys"}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            value: dex.example.com,dex.internal

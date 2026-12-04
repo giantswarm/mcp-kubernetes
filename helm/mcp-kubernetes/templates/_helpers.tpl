@@ -94,6 +94,23 @@ Dex issuer URL: mcpKubernetes.oauth.dex.issuerURL, else global.identity.issuerUr
 {{- end }}
 
 {{/*
+Dex's hosts whose key set may resolve to a private address when
+mcpKubernetes.oauth.sso.allowPrivateIPs is set: the issuer's host and, when it
+differs, the host of mcpKubernetes.oauth.dex.idJAG.jwksURI. A JSON list, empty
+without a Dex issuer.
+*/}}
+{{- define "mcp-kubernetes.oauth.dexPrivateIPHosts" -}}
+{{- $hosts := list -}}
+{{- with include "mcp-kubernetes.oauth.dexIssuerURL" . -}}
+{{- $hosts = append $hosts (urlParse .).hostname -}}
+{{- end -}}
+{{- with .Values.mcpKubernetes.oauth.dex.idJAG.jwksURI -}}
+{{- $hosts = append $hosts (urlParse .).hostname -}}
+{{- end -}}
+{{- $hosts | uniq | toJson -}}
+{{- end }}
+
+{{/*
 Dex client ID: mcpKubernetes.oauth.dex.clientID, else global.identity.clientId.
 */}}
 {{- define "mcp-kubernetes.oauth.dexClientID" -}}

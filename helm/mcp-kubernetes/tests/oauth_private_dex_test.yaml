@@ -1,0 +1,62 @@
+suite: OAuth with Dex on a private address
+templates:
+  - templates/deployment.yaml
+set:
+  replicaCount: 1
+  mcpKubernetes.oauth.enabled: true
+  mcpKubernetes.oauth.baseURL: https://mcp.example.com
+  mcpKubernetes.oauth.existingSecret: oauth-credentials
+  mcpKubernetes.oauth.dex.clientID: mcp-kubernetes
+tests:
+  - it: keeps the SSRF guard for every key set by default
+    set:
+      mcpKubernetes.oauth.dex.issuerURL: https://dex.example.com
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSO_ALLOW_PRIVATE_IPS
+          any: true
+
+  - it: lets only the Dex host's key set resolve to a private address
+    set:
+      mcpKubernetes.oauth.dex.issuerURL: https://dex.example.com:32001/dex
+      mcpKubernetes.oauth.sso.allowPrivateIPs: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            value: dex.example.com
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSO_ALLOW_PRIVATE_IPS
+          any: true
+
+  - it: takes the Dex host from global.identity
+    set:
+      global.identity.issuerUrl: https://dex.from-global.example.com
+      mcpKubernetes.oauth.sso.allowPrivateIPs: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+            value: dex.from-global.example.com
+
+  - it: lifts the guard for every key set without a Dex issuer
+    set:
+      mcpKubernetes.oauth.provider: google
+      mcpKubernetes.oauth.sso.allowPrivateIPs: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSO_ALLOW_PRIVATE_IPS
+            value: "true"

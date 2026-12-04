@@ -1075,7 +1075,8 @@
                             "additionalProperties": false,
                             "properties": {
                                 "allowPrivateIPs": {
-                                    "type": "boolean"
+                                    "type": "boolean",
+                                    "description": "Dex resolves to a private address (RFC 1918, RFC 4193, RFC 6598). Lets Dex's key set be fetched there, for forwarded ID tokens and for ID-JAGs (dex.idJAG): the Dex issuer's host and the host of dex.idJAG.jwksURI only (OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS and the ID-JAG issuer's allowPrivateIPJWKSHosts); every other host keeps the SSRF guard, and loopback and link-local addresses stay refused. Without a Dex issuer it lifts the guard for every key set, as before."
                                 }
                             }
                         },

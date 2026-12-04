@@ -242,6 +242,9 @@ spec:
             {{- if include "mcp-kubernetes.oauth.caSecretName" . }}
             {{- $_ := set $idJAGIssuer "caFile" (printf "/etc/ssl/certs/dex-ca/%s" (include "mcp-kubernetes.oauth.caSecretKey" .)) }}
             {{- end }}
+            {{- if and $oauth.sso $oauth.sso.allowPrivateIPs }}
+            {{- $_ := set $idJAGIssuer "allowPrivateIPJWKSHosts" (include "mcp-kubernetes.oauth.dexPrivateIPHosts" . | fromJsonArray) }}
+            {{- end }}
             - name: OAUTH_TRUSTED_ISSUERS
               value: {{ list $idJAGIssuer | toJson | quote }}
             {{- end }}
@@ -278,8 +281,13 @@ spec:
             {{- end }}
             {{- /* SSO Security (mcp-oauth v0.2.40+) */ -}}
             {{- if and $oauth.sso $oauth.sso.allowPrivateIPs }}
+            {{- with include "mcp-kubernetes.oauth.dexPrivateIPHosts" . | fromJsonArray }}
+            - name: OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS
+              value: {{ join "," . | quote }}
+            {{- else }}
             - name: SSO_ALLOW_PRIVATE_IPS
               value: "true"
+            {{- end }}
             {{- end }}
             {{- with $oauth.cimd.preRegisteredClientMetadata }}
             - name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
