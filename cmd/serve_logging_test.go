@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/require"
 	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logsv1 "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -175,16 +177,23 @@ func TestOAuthLogsDoNotExposeInitialAccessToken(t *testing.T) {
 				slog.SetDefault(logger)
 				defer slog.SetDefault(originalLogger)
 				defer func() { require.NoError(t, shutdown(t.Context())) }()
-				oauthServer, _, err := server.CreateOAuthServer(server.OAuthConfig{
-					BaseURL:            "https://mcp.example.com",
-					Provider:           server.OAuthProviderGoogle,
-					GoogleClientID:     "test-client",
-					GoogleClientSecret: "test-secret",
-					DebugMode:          true,
-					InitialAccessToken: initialAccessToken,
-				})
+				for name, value := range map[string]string{
+					"OAUTH_ISSUER":               "https://mcp.example.com",
+					"OAUTH_PROVIDER":             server.OAuthProviderGoogle,
+					"OAUTH_GOOGLE_CLIENT_ID":     "test-client",
+					"OAUTH_GOOGLE_CLIENT_SECRET": "test-secret",
+					"OAUTH_GOOGLE_REDIRECT_URL":  "https://mcp.example.com/oauth/callback",
+					"OAUTH_INITIAL_ACCESS_TOKEN": initialAccessToken,
+				} {
+					t.Setenv(name, value)
+				}
+				settings, err := oauthconfig.SettingsFromEnv()
 				require.NoError(t, err)
-				defer func() { require.NoError(t, oauthServer.Shutdown(t.Context())) }()
+				httpServer, err := server.NewOAuthHTTPServer(mcpserver.NewMCPServer("fixture", "1"), "streamable-http",
+					server.OAuthConfig{Settings: settings, DebugMode: true})
+				require.NoError(t, err)
+				defer func() { require.NoError(t, httpServer.Shutdown(t.Context())) }()
+				oauthServer := httpServer.GetOAuthServer()
 				require.Same(t, logger, oauthServer.Logger)
 				oauthServer.Logger.DebugContext(t.Context(), "oauth debug record")
 			})

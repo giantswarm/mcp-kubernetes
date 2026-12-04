@@ -1,5 +1,5 @@
 # The server authenticates to Valkey as storage.valkey.username through
-# VALKEY_USERNAME; without one it authenticates as the default user.
+# OAUTH_VALKEY_USERNAME; without one it authenticates as the default user.
 #
 # Run with: helm unittest ./helm/mcp-kubernetes
 
@@ -26,7 +26,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_USERNAME
+            name: OAUTH_VALKEY_USERNAME
             value: mcp-kubernetes
 
   - it: sets no username by default
@@ -34,5 +34,5 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: VALKEY_USERNAME
+            name: OAUTH_VALKEY_USERNAME
           any: true

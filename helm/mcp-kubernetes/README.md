@@ -179,11 +179,15 @@ listed caller is no longer admitted.
 | mcpKubernetes.oauth.dex.kubernetesAuthenticatorClientID | string | `""` |  |
 | mcpKubernetes.oauth.dex.caSecret.name | string | `""` |  |
 | mcpKubernetes.oauth.dex.caSecret.key | string | `"ca.crt"` |  |
+| mcpKubernetes.oauth.dex.idJAG.enabled | bool | `false` | Trust Dex as the IdP Authorization Server of ID-JAGs. Requires accessTokenFormat: jwt and a client in preRegisteredClients whose grant_types include urn:ietf:params:oauth:grant-type:jwt-bearer. |
+| mcpKubernetes.oauth.dex.idJAG.jwksURI | string | `""` | JWKS endpoint of Dex. Empty uses <dex.issuerURL>/keys. |
 | mcpKubernetes.oauth.initialAccessToken | string | `""` | RFC 7591 initial access token authorizing client registration. Required if allowPublicRegistration is false Should be set via existingSecret for security |
 | mcpKubernetes.oauth.registrationAccessToken | string | `""` | Deprecated: use initialAccessToken. The new key wins when both are set. |
 | mcpKubernetes.oauth.allowPublicRegistration | bool | `false` |  |
 | mcpKubernetes.oauth.allowInsecureAuthWithoutState | bool | `false` |  |
 | mcpKubernetes.oauth.allowPrivateURLs | bool | `false` |  |
+| mcpKubernetes.oauth.accessTokenFormat | string | `"opaque"` | Format of the access tokens this server issues: "opaque" or "jwt". ID-JAG redemption (dex.idJAG.enabled) requires "jwt". The signing key is derived from the encryption key (encryptionKey), or generated at startup with in-memory storage and no encryption key. |
+| mcpKubernetes.oauth.preRegisteredClients | list | `[]` | Confidential clients registered out of band, each the RFC 7591 metadata of a private_key_jwt client with its public keys inline: client_id (not a URL), grant_types, token_endpoint_auth_method: private_key_jwt, token_endpoint_auth_signing_alg and jwks. An ID-JAG client lists urn:ietf:params:oauth:grant-type:jwt-bearer in grant_types. Changes need a restart. |
 | mcpKubernetes.oauth.maxClientsPerIP | int | `10` |  |
 | mcpKubernetes.oauth.encryptionKey | bool | `false` |  |
 | mcpKubernetes.oauth.encryptionKeyValue | string | `""` |  |

@@ -5,7 +5,7 @@ The MCP Kubernetes server supports OAuth 2.1 authentication for HTTP transports 
 ## Features
 
 - **OAuth 2.1 Compliance**: Implements the latest OAuth 2.1 specification with PKCE enforcement
-- **Client ID Metadata Documents (CIMD)**: Supports HTTPS URLs as client identifiers per MCP 2025-11-25 specification. Clients can use their metadata document URL for dynamic registration. Configurable via `--enable-cimd` flag or `ENABLE_CIMD` environment variable (default: enabled).
+- **Client ID Metadata Documents (CIMD)**: Supports HTTPS URLs as client identifiers per MCP 2025-11-25 specification. Clients can use their metadata document URL for dynamic registration. Configurable via the `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` environment variable (default in mcp-kubernetes: enabled).
 - **Multiple OAuth Providers**:
   - **Dex OIDC Provider** (default): Full OIDC support with connector selection, groups claim, and custom connector ID
   - **Google OAuth Provider**: Supports Google OAuth for authentication with GCP/GKE integration
@@ -52,26 +52,13 @@ These compatibility entries are scheduled for removal in v1.15.0, with a migrati
 ### 2. Start the Server with OAuth (Google Provider)
 
 ```bash
-# Using command-line flags
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-provider=google \
-  --oauth-base-url=https://your-domain.com \
-  --google-client-id=YOUR_CLIENT_ID \
-  --google-client-secret=YOUR_CLIENT_SECRET \
-  --initial-access-token=YOUR_SECURE_TOKEN
+export OAUTH_ISSUER="https://your-domain.com"
+export OAUTH_PROVIDER="google"
+export OAUTH_GOOGLE_CLIENT_ID="YOUR_CLIENT_ID"
+export OAUTH_GOOGLE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
+export OAUTH_INITIAL_ACCESS_TOKEN="YOUR_SECURE_TOKEN"
 
-# Using environment variables
-export GOOGLE_CLIENT_ID="YOUR_CLIENT_ID"
-export GOOGLE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
-
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-provider=google \
-  --oauth-base-url=https://your-domain.com \
-  --initial-access-token=YOUR_SECURE_TOKEN
+mcp-kubernetes serve --transport=streamable-http --enable-oauth
 ```
 
 ## Quick Start with Dex Provider
@@ -104,31 +91,18 @@ staticClients:
 ### 3. Start the Server with Dex OAuth
 
 ```bash
-# Using command-line flags (Dex is the default provider)
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-base-url=https://your-domain.com \
-  --dex-issuer-url=https://dex.example.com \
-  --dex-client-id=mcp-kubernetes \
-  --dex-client-secret=YOUR_DEX_CLIENT_SECRET \
-  --dex-connector-id=github \
-  --initial-access-token=YOUR_SECURE_TOKEN
+# Dex is the default provider
+export OAUTH_ISSUER="https://your-domain.com"
+export OAUTH_DEX_ISSUER_URL="https://dex.example.com"
+export OAUTH_DEX_CLIENT_ID="mcp-kubernetes"
+export OAUTH_DEX_CLIENT_SECRET="YOUR_DEX_CLIENT_SECRET"
+export OAUTH_DEX_CONNECTOR_ID="github"  # Optional: bypass connector selection
+export OAUTH_INITIAL_ACCESS_TOKEN="YOUR_SECURE_TOKEN"
 
-# Using environment variables
-export DEX_ISSUER_URL="https://dex.example.com"
-export DEX_CLIENT_ID="mcp-kubernetes"
-export DEX_CLIENT_SECRET="YOUR_DEX_CLIENT_SECRET"
-export DEX_CONNECTOR_ID="github"  # Optional: bypass connector selection
-
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-base-url=https://your-domain.com \
-  --initial-access-token=YOUR_SECURE_TOKEN
+mcp-kubernetes serve --transport=streamable-http --enable-oauth
 ```
 
-**Note**: The `--dex-connector-id` flag is optional but recommended for better UX. When set, it automatically selects the specified Dex connector (e.g., GitHub, LDAP) instead of showing the connector selection screen.
+**Note**: `OAUTH_DEX_CONNECTOR_ID` is optional but recommended for better UX. When set, it automatically selects the specified Dex connector (e.g., GitHub, LDAP) instead of showing the connector selection screen.
 
 ### 3. Client Registration
 
@@ -277,15 +251,15 @@ For other Kubernetes distributions, configure the API server with OIDC flags:
 Start the server with the `--downstream-oauth` flag:
 
 ```bash
+export OAUTH_ISSUER="https://mcp.example.com"
+export OAUTH_GOOGLE_CLIENT_ID="YOUR_CLIENT_ID"
+export OAUTH_GOOGLE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
+export OAUTH_INITIAL_ACCESS_TOKEN="YOUR_SECURE_TOKEN"
 mcp-kubernetes serve \
   --transport=streamable-http \
   --enable-oauth \
   --in-cluster \
-  --downstream-oauth \
-  --oauth-base-url=https://mcp.example.com \
-  --google-client-id=YOUR_CLIENT_ID \
-  --google-client-secret=YOUR_CLIENT_SECRET \
-  --initial-access-token=YOUR_SECURE_TOKEN
+  --downstream-oauth
 ```
 
 ### Security Model (Fail-Closed)
@@ -329,23 +303,47 @@ If your deployment previously relied on service account fallback (not recommende
 
 ## Configuration Options
 
+### OAuth Settings
+
+The OAuth server reads the `OAUTH_*` variables of mcp-oauth's
+[`oauthconfig`](https://github.com/giantswarm/mcp-oauth/blob/main/oauthconfig/doc.go),
+which lists all of them; every secret also takes a `_FILE` variant. The main ones:
+
+| Variable | Description | Default | Required |
+|----------|-------------|---------|----------|
+| `OAUTH_ISSUER` | OAuth base URL (e.g., https://mcp.example.com) | - | Yes |
+| `OAUTH_PROVIDER` | OAuth provider: `dex` or `google` | `dex` | No |
+| `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET` | Google OAuth client | - | With Google |
+| `OAUTH_DEX_ISSUER_URL`, `OAUTH_DEX_CLIENT_ID`, `OAUTH_DEX_CLIENT_SECRET` | Dex OIDC client | - | With Dex |
+| `OAUTH_DEX_CONNECTOR_ID` | Dex connector ID (bypasses the selection screen) | - | No |
+| `OAUTH_DEX_AUDIENCES` | Dex cross-client audiences, e.g. the Kubernetes API server's client | - | No |
+| `OAUTH_DEX_CA_FILE` | PEM bundle added to the system roots for Dex | - | No |
+| `OAUTH_INITIAL_ACCESS_TOKEN` | RFC 7591 initial access token for client registration | - | Unless public registration, trusted schemes, pre-registered clients, or CIMD is enabled |
+| `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION` | Allow unauthenticated client registration | `false` | No |
+| `OAUTH_MAX_CLIENTS_PER_IP` | Clients registered per IP address | `10` | No |
+| `OAUTH_ENCRYPTION_KEY` | AES-256 key for tokens at rest (32 bytes, base64 or hex) | - | With Valkey |
+| `OAUTH_TRUSTED_AUDIENCES` | Client IDs whose forwarded ID tokens are accepted | - | No |
+| `OAUTH_ACCESS_TOKEN_FORMAT` | `opaque` or `jwt`; ID-JAG redemption requires `jwt` | `opaque` | No |
+| `OAUTH_PRE_REGISTERED_CLIENTS` | JSON list of `private_key_jwt` clients registered out of band | - | No |
+| `OAUTH_TRUSTED_ISSUERS` | JSON list of trusted issuers; `"idPAuthorizationServer": true` accepts that issuer's ID-JAGs | - | No |
+
+`OAUTH_PROVIDER` defaults to `dex` and `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS`
+to `true` in mcp-kubernetes.
+
 ### Command-Line Flags
 
 | Flag | Description | Default | Required |
 |------|-------------|---------|----------|
 | `--enable-oauth` | Enable OAuth 2.1 authentication | `false` | No |
-| `--oauth-base-url` | OAuth base URL (e.g., https://mcp.example.com) | - | Yes (if OAuth enabled) |
-| `--oauth-provider` | OAuth provider: `dex` or `google` | `dex` | No |
-| `--google-client-id` | Google OAuth Client ID | - | Yes (if Google provider) |
-| `--google-client-secret` | Google OAuth Client Secret | - | Yes (if Google provider) |
-| `--dex-issuer-url` | Dex OIDC issuer URL (e.g., https://dex.example.com) | - | Yes (if Dex provider) |
-| `--dex-client-id` | Dex OAuth Client ID | - | Yes (if Dex provider) |
-| `--dex-client-secret` | Dex OAuth Client Secret | - | Yes (if Dex provider) |
-| `--dex-connector-id` | Dex connector ID (optional, bypasses selection screen) | - | No |
-| `--initial-access-token` | OAuth initial access token for client registration | - | Unless public registration, trusted schemes, or CIMD is enabled |
-| `--allow-public-registration` | Allow unauthenticated OAuth client registration | `false` | No |
 | `--disable-streaming` | Disable streaming for streamable-http transport | `false` | No |
 | `--downstream-oauth` | Use OAuth tokens for downstream Kubernetes API auth (fail-closed: no service account fallback) | `false` | No |
+
+The other OAuth flags and their environment variables (`--oauth-base-url`,
+`--dex-*` and `DEX_*`, `--google-*` and `GOOGLE_*`, `--valkey-*` and `VALKEY_*`,
+`--initial-access-token`, `--registration-token` and `REGISTRATION_TOKEN`,
+`--enable-cimd` and `ENABLE_CIMD`, `CIMD_PRE_REGISTERED_CLIENT_METADATA`, ...)
+are deprecated aliases of the `OAUTH_*` variables: they log a warning and are
+removed in a later release, once every installation sets the `OAUTH_*` variables. A set `OAUTH_*` variable wins over its alias.
 
 ### Secret Management (CRITICAL for Production)
 
@@ -373,12 +371,12 @@ See the [Production Secret Management](#production-secret-management) section be
 
 | Variable | Description | Production Alternative |
 |----------|-------------|----------------------|
-| `GOOGLE_CLIENT_ID` | Google OAuth Client ID (Google provider) | Use secret manager |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret (Google provider) | Use secret manager |
-| `DEX_ISSUER_URL` | Dex OIDC issuer URL (Dex provider) | ConfigMap or secret manager |
-| `DEX_CLIENT_ID` | Dex OAuth Client ID (Dex provider) | ConfigMap or secret manager |
-| `DEX_CLIENT_SECRET` | Dex OAuth Client Secret (Dex provider) | Use secret manager |
-| `DEX_CONNECTOR_ID` | Dex connector ID (optional) | ConfigMap |
+| `OAUTH_GOOGLE_CLIENT_ID` | Google OAuth Client ID (Google provider) | Use secret manager |
+| `OAUTH_GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret (Google provider) | Use secret manager |
+| `OAUTH_DEX_ISSUER_URL` | Dex OIDC issuer URL (Dex provider) | ConfigMap or secret manager |
+| `OAUTH_DEX_CLIENT_ID` | Dex OAuth Client ID (Dex provider) | ConfigMap or secret manager |
+| `OAUTH_DEX_CLIENT_SECRET` | Dex OAuth Client Secret (Dex provider) | Use secret manager |
+| `OAUTH_DEX_CONNECTOR_ID` | Dex connector ID (optional) | ConfigMap |
 | `OAUTH_ENCRYPTION_KEY` | OAuth encryption key (32 bytes, base64) | Use secret manager |
 | `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins | ConfigMap or secret manager |
 
@@ -438,15 +436,14 @@ A client would host a JSON document at their client ID URL:
 
 CIMD can be controlled via:
 
-- **CLI Flag**: `--enable-cimd=true|false` (default: `true`)
-- **Environment Variable**: `ENABLE_CIMD=true|false`
+- **Environment Variable**: `OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS=true|false` (default in mcp-kubernetes: `true`)
 
 ### Pinned CIMD clients
 
 A client can be pinned: you give mcp-kubernetes a copy of its metadata document, and the server uses that copy instead of fetching the client_id URL. The client's address then does not matter, private or public.
 
-- `mcpKubernetes.oauth.cimd.preRegisteredClientMetadata` (env `CIMD_PRE_REGISTERED_CLIENT_METADATA`, a JSON list): the documents to pin, with the same fields the client serves. Copy each one from its live URL; a change needs a restart.
-- `mcpKubernetes.oauth.cimd.restrictClientMetadata` (flag `--cimd-restrict-client-metadata`, env `CIMD_RESTRICT_CLIENT_METADATA`): accept only pre-registered CIMD client IDs. Unlisted CIMD client IDs are refused without DNS resolution or fetching. Clients registered through other mechanisms are unaffected; this does not disable dynamic client registration. Requires at least one pre-registered document. An invalid environment value prevents startup unless the flag is explicitly set.
+- `mcpKubernetes.oauth.cimd.preRegisteredClientMetadata` (env `OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS`, a JSON list): the documents to pin, with the same fields the client serves. Copy each one from its live URL; a change needs a restart.
+- `mcpKubernetes.oauth.cimd.restrictClientMetadata` (env `OAUTH_RESTRICT_CLIENT_METADATA`): accept only pre-registered CIMD client IDs. Unlisted CIMD client IDs are refused without DNS resolution or fetching. Clients registered through other mechanisms are unaffected; this does not disable dynamic client registration. Requires at least one pre-registered document. An invalid value prevents startup.
 
 ```yaml
 mcpKubernetes:
@@ -470,8 +467,8 @@ CIMD private-address settings control server-side metadata fetching. Redirect UR
 | Setting | Replacement |
 |---------|-------------|
 | `cimd.allowPrivateIPs` (`--cimd-allow-private-ips`, `CIMD_ALLOW_PRIVATE_IPS`) | pin the clients in `cimd.preRegisteredClientMetadata` |
-| `cimd.privateIPHosts` (`--cimd-private-ip-hosts`) | pin the clients in `cimd.preRegisteredClientMetadata` |
-| `redirectURISecurity.allowPrivateIPRedirectURIs` (`--allow-private-ip-redirect-uris`) | list the hosts in `redirectURISecurity.privateIPHosts` (`--private-ip-redirect-uri-hosts`) |
+| `cimd.privateIPHosts` (`OAUTH_ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS`) | pin the clients in `cimd.preRegisteredClientMetadata` |
+| `redirectURISecurity.allowPrivateIPRedirectURIs` (`--allow-private-ip-redirect-uris`) | list the hosts in `redirectURISecurity.privateIPHosts` (`OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS`) |
 
 ### Observability
 
@@ -524,7 +521,7 @@ The `groups` scope exposes user group memberships to the MCP server. This is nec
 
 **Connector ID Security:**
 
-The optional `--dex-connector-id` flag bypasses the Dex connector selection screen for better UX. Security notes:
+The optional `OAUTH_DEX_CONNECTOR_ID` bypasses the Dex connector selection screen for better UX. Security notes:
 - Connector IDs are not secrets but reveal your authentication backend (e.g., "github", "ldap", "saml")
 - This information could help attackers understand your infrastructure
 - Acceptable for internal use but avoid publishing in public documentation
@@ -547,30 +544,29 @@ When using the Google provider, the server requests:
 
 ```bash
 # ❌ INSECURE - Do not use in internet-facing production
---allow-public-registration=true          # Allows unlimited client registration (DoS risk)
---debug=true                              # May log sensitive information
+OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=true  # Allows unlimited client registration (DoS risk)
+--debug=true                                 # May log sensitive information
 ```
 
 **✅ RECOMMENDED - Production configuration:**
 
 ```bash
 # Secure production settings
---allow-public-registration=false          # Require registration token
---initial-access-token=STRONG_RANDOM_TOKEN  # Use cryptographically random token
---oauth-encryption-key=$(openssl rand -base64 32)  # Enable token encryption
+OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=false        # Require registration token
+OAUTH_INITIAL_ACCESS_TOKEN=STRONG_RANDOM_TOKEN      # Use cryptographically random token
+OAUTH_ENCRYPTION_KEY=$(openssl rand -base64 32)     # Enable token encryption
 ```
 
 <a id="client-registration-token"></a>
 
 #### Initial Access Token
 
-The `--initial-access-token` flag configures the initial access token authorizing client creation, as defined by [RFC 7591 section 1.2](https://www.rfc-editor.org/rfc/rfc7591.html#section-1.2). It is distinct from the per-client registration access token used to manage an existing registration in RFC 7592.
+`OAUTH_INITIAL_ACCESS_TOKEN` configures the initial access token authorizing client creation, as defined by [RFC 7591 section 1.2](https://www.rfc-editor.org/rfc/rfc7591.html#section-1.2). It is distinct from the per-client registration access token used to manage an existing registration in RFC 7592.
 
-`OAUTH_INITIAL_ACCESS_TOKEN` configures the initial access token without putting it
-in command arguments; `--initial-access-token` overrides it. For one release,
-`--registration-token`, `REGISTRATION_TOKEN` and `OAUTH_REGISTRATION_ACCESS_TOKEN`
-remain deprecated fallbacks. Canonical names win over deprecated names, and
-warnings never include the token. The chart maps the deprecated
+For one release, `--initial-access-token`, `--registration-token`,
+`REGISTRATION_TOKEN` and `OAUTH_REGISTRATION_ACCESS_TOKEN` remain deprecated
+fallbacks. Canonical names win over deprecated names, and warnings never include
+the token. The chart maps the deprecated
 `mcpKubernetes.oauth.registrationAccessToken` to
 `mcpKubernetes.oauth.initialAccessToken` and keeps the Secret key `registration-token`.
 
@@ -579,14 +575,13 @@ By default, client registration requires a bearer token for security. You can:
 1. **Use a registration token** (✅ RECOMMENDED for production):
    ```bash
    # Generate a secure random token
-   OAUTH_INITIAL_ACCESS_TOKEN=$(openssl rand -hex 32)
-   --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN
+   export OAUTH_INITIAL_ACCESS_TOKEN=$(openssl rand -hex 32)
    ```
 
 2. **Allow public registration** (❌ NOT RECOMMENDED for production):
    ```bash
    # Only for development/testing
-   --allow-public-registration=true
+   export OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=true
    ```
    **Warning**: This allows unlimited client registration and may lead to denial-of-service attacks.
 
@@ -596,12 +591,6 @@ By default, client registration requires a bearer token for security. You can:
 
 ```bash
 # Generate a 32-byte encryption key (base64 encoded)
-OAUTH_ENCRYPTION_KEY=$(openssl rand -base64 32)
-
-# Pass to server
---oauth-encryption-key=$OAUTH_ENCRYPTION_KEY
-
-# Or via environment variable
 export OAUTH_ENCRYPTION_KEY=$(openssl rand -base64 32)
 ```
 
@@ -654,7 +643,7 @@ The server implements multi-layered rate limiting to prevent abuse:
 
 Configure limits:
 ```bash
---max-clients-per-ip=10  # Limit clients registered per IP address
+OAUTH_MAX_CLIENTS_PER_IP=10  # Limit clients registered per IP address
 ```
 
 ### Audit Logging
@@ -811,8 +800,8 @@ spec:
         vault.hashicorp.com/agent-inject-secret-oauth: "secret/data/mcp-kubernetes/oauth"
         vault.hashicorp.com/agent-inject-template-oauth: |
           {{- with secret "secret/data/mcp-kubernetes/oauth" -}}
-          export GOOGLE_CLIENT_ID="{{ .Data.data.google-client-id }}"
-          export GOOGLE_CLIENT_SECRET="{{ .Data.data.google-client-secret }}"
+          export OAUTH_GOOGLE_CLIENT_ID="{{ .Data.data.google-client-id }}"
+          export OAUTH_GOOGLE_CLIENT_SECRET="{{ .Data.data.google-client-secret }}"
           export OAUTH_ENCRYPTION_KEY="{{ .Data.data.oauth-encryption-key }}"
           export OAUTH_INITIAL_ACCESS_TOKEN="{{ .Data.data.registration-token }}"
           {{- end }}
@@ -1027,8 +1016,8 @@ kubectl get externalsecret -A -o json | jq '.items[] | select(.status.conditions
 ```bash
 # Generate secrets in a temporary file
 cat > /tmp/secrets.env << 'EOF'
-export GOOGLE_CLIENT_ID="your-dev-client-id"
-export GOOGLE_CLIENT_SECRET="your-dev-client-secret"
+export OAUTH_GOOGLE_CLIENT_ID="your-dev-client-id"
+export OAUTH_GOOGLE_CLIENT_SECRET="your-dev-client-secret"
 export OAUTH_ENCRYPTION_KEY=$(openssl rand -base64 32)
 export OAUTH_INITIAL_ACCESS_TOKEN=$(openssl rand -hex 32)
 EOF
@@ -1108,7 +1097,7 @@ resources:
 
 **Rotation Procedure:**
 
-The server reads a single key (`OAUTH_ENCRYPTION_KEY` / `--oauth-encryption-key`). It has no second key for decryption, so a rotation is not zero-downtime: tokens already stored under the old key cannot be decrypted with the new one.
+The server reads a single key (`OAUTH_ENCRYPTION_KEY`). It has no second key for decryption, so a rotation is not zero-downtime: tokens already stored under the old key cannot be decrypted with the new one.
 
 What a key change does:
 
@@ -1167,7 +1156,7 @@ kubectl rollout status deploy/mcp-kubernetes
 # Valkey storage: tokens survive restarts. Delete every key under the
 # --valkey-key-prefix (default "mcp:") in the configured Valkey database,
 # then restart the pods.
-valkey-cli -u "$VALKEY_URL" --scan --pattern 'mcp:*' | xargs -r valkey-cli -u "$VALKEY_URL" DEL
+valkey-cli -u "$OAUTH_VALKEY_ADDR" --scan --pattern 'mcp:*' | xargs -r valkey-cli -u "$OAUTH_VALKEY_ADDR" DEL
 kubectl rollout restart deploy/mcp-kubernetes
 # Tokens issued by the upstream identity provider (Dex, Google) are not
 # affected; revoke them there as well.
@@ -1195,7 +1184,7 @@ pip3 install git-filter-repo
 # Create a file with patterns to remove
 cat > /tmp/secrets-to-remove.txt << 'EOF'
 google-client-secret
-GOOGLE_CLIENT_SECRET
+OAUTH_GOOGLE_CLIENT_SECRET
 oauth-encryption-key
 OAUTH_ENCRYPTION_KEY
 registration-token
@@ -1258,7 +1247,7 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
 
 # 3. Add secret masking to CI/CD
 # GitHub Actions: Use ::add-mask::
-echo "::add-mask::$GOOGLE_CLIENT_SECRET"
+echo "::add-mask::$OAUTH_GOOGLE_CLIENT_SECRET"
 
 # 4. Review CI/CD configuration
 # Ensure secrets are injected as environment variables, not echoed
@@ -1294,7 +1283,7 @@ git secrets --add 'oauth-encryption-key'
 # GitHub automatically scans for known patterns
 # Add custom patterns:
 patterns:
-  - pattern: "GOOGLE_CLIENT_SECRET=[a-zA-Z0-9_-]{24,}"
+  - pattern: "OAUTH_GOOGLE_CLIENT_SECRET=[a-zA-Z0-9_-]{24,}"
     description: "Google OAuth Client Secret"
   - pattern: "OAUTH_ENCRYPTION_KEY=[A-Za-z0-9+/]{43}="
     description: "OAuth Encryption Key (Base64)"
@@ -1303,15 +1292,15 @@ patterns:
 **3. Development Best Practices:**
 ```bash
 # NEVER do this:
-export GOOGLE_CLIENT_SECRET="actual-secret"  # Stored in shell history!
+export OAUTH_GOOGLE_CLIENT_SECRET="actual-secret"  # Stored in shell history!
 
 # ALWAYS do this:
-read -s GOOGLE_CLIENT_SECRET
+read -s OAUTH_GOOGLE_CLIENT_SECRET
 # (type secret, press Enter)
-export GOOGLE_CLIENT_SECRET
+export OAUTH_GOOGLE_CLIENT_SECRET
 
 # Or use temporary files:
-echo "export GOOGLE_CLIENT_SECRET=secret" > /tmp/secrets.env
+echo "export OAUTH_GOOGLE_CLIENT_SECRET=secret" > /tmp/secrets.env
 source /tmp/secrets.env
 shred -u /tmp/secrets.env
 ```
@@ -1339,7 +1328,7 @@ groups:
 
 **Authentication & Authorization:**
 - [ ] HTTPS is enforced (not localhost)
-- [ ] `--allow-public-registration=false` (production)
+- [ ] `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=false` (production)
 - [ ] Registration token is cryptographically random (32+ bytes)
 - [ ] OAuth encryption key is set (exactly 32 bytes, base64 encoded)
 - [ ] OAuth encryption key is rotated every 90 days
@@ -1423,9 +1412,9 @@ config := server.OAuthConfig{
 
 1. **"OAuth 2.1 requires HTTPS"**: Ensure you're using HTTPS in production or localhost for development
 
-2. **"initial-access-token is required"**: Provide a registration token via `--initial-access-token` flag or enable public registration (not recommended)
+2. **"initial-access-token is required"**: Provide a registration token via `OAUTH_INITIAL_ACCESS_TOKEN` or enable public registration (not recommended)
 
-3. **"Google OAuth credentials not found"**: Verify that `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set
+3. **"Google OAuth credentials not found"**: Verify that `OAUTH_GOOGLE_CLIENT_ID` and `OAUTH_GOOGLE_CLIENT_SECRET` are set
 
 4. **CORS errors**: Add your client's origin to the `ALLOWED_ORIGINS` environment variable
 
@@ -1447,16 +1436,15 @@ For local development:
 
 ```bash
 # Set up environment variables
-export GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
-export GOOGLE_CLIENT_SECRET="your-client-secret"
+export OAUTH_GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+export OAUTH_GOOGLE_CLIENT_SECRET="your-client-secret"
 export OAUTH_INITIAL_ACCESS_TOKEN="dev-registration-token-123"
 
 # Start server with OAuth
+export OAUTH_ISSUER="http://localhost:8080"
 mcp-kubernetes serve \
   --transport=streamable-http \
   --enable-oauth \
-  --oauth-base-url=http://localhost:8080 \
-  --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
   --debug
 
 # In another terminal, register a client
@@ -1490,29 +1478,17 @@ For production deployments, use Valkey (Redis-compatible) storage.
 
 ### Valkey Configuration
 
-#### Command-Line Flags
-
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--oauth-storage-type` | Storage backend: `memory` or `valkey` | `memory` |
-| `--valkey-url` | Valkey server address (e.g., `valkey.namespace.svc:6379`) | - |
-| `--valkey-username` | Valkey ACL user; empty authenticates as `default` | - |
-| `--valkey-password` | Valkey authentication password | - |
-| `--valkey-tls` | Enable TLS for Valkey connections | `false` |
-| `--valkey-key-prefix` | Prefix for all Valkey keys | `mcp:` |
-| `--valkey-db` | Valkey database number (0-15) | `0` |
-
 #### Environment Variables
 
 | Variable | Description |
 |----------|-------------|
-| `OAUTH_STORAGE_TYPE` | Storage backend: `memory` or `valkey` |
-| `VALKEY_URL` | Valkey server address |
-| `VALKEY_USERNAME` | Valkey ACL user; empty authenticates as `default` |
-| `VALKEY_PASSWORD` | Valkey authentication password |
-| `VALKEY_TLS_ENABLED` | Enable TLS (`true`/`false`) |
-| `VALKEY_KEY_PREFIX` | Prefix for all Valkey keys |
-| `VALKEY_DB` | Valkey database number |
+| `OAUTH_STORAGE_BACKEND` | Storage backend: `memory` or `valkey` |
+| `OAUTH_VALKEY_ADDR` | Valkey server address |
+| `OAUTH_VALKEY_USERNAME` | Valkey ACL user; empty authenticates as `default` |
+| `OAUTH_VALKEY_PASSWORD` | Valkey authentication password |
+| `OAUTH_VALKEY_TLS` | Enable TLS (`true`/`false`) |
+| `OAUTH_VALKEY_KEY_PREFIX` | Prefix for all Valkey keys |
+| `OAUTH_VALKEY_DB` | Valkey database number |
 
 ### Example: Production Deployment with Valkey
 
@@ -1524,21 +1500,19 @@ helm install valkey bitnami/valkey \
   --set auth.password=your-secure-password \
   --set tls.enabled=true
 
-# Start mcp-kubernetes with Valkey storage
+# Start mcp-kubernetes with Valkey storage; OAUTH_DEX_CLIENT_SECRET,
+# OAUTH_INITIAL_ACCESS_TOKEN and OAUTH_VALKEY_PASSWORD come from your secret manager
+export OAUTH_ISSUER="https://mcp.example.com"
+export OAUTH_PROVIDER="dex"
+export OAUTH_DEX_ISSUER_URL="https://dex.example.com"
+export OAUTH_DEX_CLIENT_ID="mcp-kubernetes"
+export OAUTH_ENCRYPTION_KEY="$(openssl rand -base64 32)"  # keep it: a new key invalidates stored tokens
+export OAUTH_STORAGE_BACKEND="valkey"
+export OAUTH_VALKEY_ADDR="valkey.default.svc:6379"
+export OAUTH_VALKEY_TLS="true"
 mcp-kubernetes serve \
   --transport=streamable-http \
-  --enable-oauth \
-  --oauth-base-url=https://mcp.example.com \
-  --oauth-provider=dex \
-  --dex-issuer-url=https://dex.example.com \
-  --dex-client-id=mcp-kubernetes \
-  --dex-client-secret=$DEX_CLIENT_SECRET \
-  --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
-  --oauth-encryption-key=$ENCRYPTION_KEY \
-  --oauth-storage-type=valkey \
-  --valkey-url=valkey.default.svc:6379 \
-  --valkey-password=$VALKEY_PASSWORD \
-  --valkey-tls
+  --enable-oauth
 ```
 
 ### Helm Chart Configuration
@@ -1571,10 +1545,10 @@ See `helm/mcp-kubernetes/values-oauth-valkey-example.yaml` for a complete produc
 
 1. **Enable TLS** - Always use TLS in production to encrypt traffic between mcp-kubernetes and Valkey
 2. **Use Authentication** - Configure Valkey password and store it in a Kubernetes Secret
-3. **Enable Token Encryption** - Use `--oauth-encryption-key` to encrypt tokens at rest in Valkey
+3. **Enable Token Encryption** - Use `OAUTH_ENCRYPTION_KEY` to encrypt tokens at rest in Valkey
 4. **Network Policies** - Restrict access to Valkey to only mcp-kubernetes pods
 5. **Key Prefix** - Use unique key prefixes in multi-tenant environments
-6. **Avoid CLI Password Flags** - Use environment variables (`VALKEY_PASSWORD`) instead of `--valkey-password` flag, as command-line arguments may be visible in process listings (`ps aux`)
+6. **Avoid CLI Password Flags** - Use environment variables (`OAUTH_VALKEY_PASSWORD`) instead of the deprecated `--valkey-password` flag, as command-line arguments may be visible in process listings (`ps aux`)
 
 ### Valkey vs Redis
 

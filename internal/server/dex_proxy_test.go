@@ -66,20 +66,19 @@ func runDexProxyChild(t *testing.T, mode string) {
 		t.Setenv("no_proxy", dexProxyHost)
 	}
 
-	oauthServer, _, err := createOAuthServer(OAuthConfig{
-		BaseURL:         "https://mcp.example.com",
-		Provider:        OAuthProviderDex,
-		DexIssuerURL:    "https://" + dexProxyHost,
-		DexClientID:     "mcp-kubernetes",
-		DexClientSecret: "test-secret",
-		DexCAFile:       caFile,
-	})
+	oauthServer, cleanup, err := createOAuthServer(oauthTestConfig(t, map[string]string{
+		"OAUTH_PROVIDER":          OAuthProviderDex,
+		"OAUTH_DEX_ISSUER_URL":    "https://" + dexProxyHost,
+		"OAUTH_DEX_CLIENT_ID":     "mcp-kubernetes",
+		"OAUTH_DEX_CLIENT_SECRET": "test-secret",
+		"OAUTH_DEX_CA_FILE":       caFile,
+	}))
 
 	switch mode {
 	case "proxied":
 		require.NoError(t, err)
 		require.NotNil(t, oauthServer)
-		t.Cleanup(func() { require.NoError(t, oauthServer.Shutdown(context.WithoutCancel(t.Context()))) })
+		t.Cleanup(func() { require.NoError(t, cleanup(context.WithoutCancel(t.Context()))) })
 		require.Contains(t, proxy.targets(), dexProxyHost+":443")
 	case "no_proxy":
 		require.Error(t, err)

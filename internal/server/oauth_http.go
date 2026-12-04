@@ -1,28 +1,22 @@
 package server
 
 import (
+	"cmp"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	oauth "github.com/giantswarm/mcp-oauth"
 	"github.com/giantswarm/mcp-oauth/handler"
 	oauthinstrumentation "github.com/giantswarm/mcp-oauth/instrumentation"
-	"github.com/giantswarm/mcp-oauth/providers"
-	"github.com/giantswarm/mcp-oauth/providers/dex"
-	"github.com/giantswarm/mcp-oauth/providers/google"
+	"github.com/giantswarm/mcp-oauth/oauthconfig"
 	"github.com/giantswarm/mcp-oauth/security"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage"
-	"github.com/giantswarm/mcp-oauth/storage/memory"
-	"github.com/giantswarm/mcp-oauth/storage/valkey"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/instrumentation"
@@ -35,12 +29,6 @@ const (
 	// OAuth provider constants
 	OAuthProviderDex    = "dex"
 	OAuthProviderGoogle = "google"
-
-	// DefaultOAuthScopes are the default Google OAuth scopes for Kubernetes management
-	DefaultOAuthScopes = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
-
-	// DefaultRefreshTokenTTL is the default TTL for refresh tokens (90 days)
-	DefaultRefreshTokenTTL = 90 * 24 * time.Hour
 
 	// DefaultIPRateLimit is the default rate limit for requests per IP (requests/second)
 	DefaultIPRateLimit = 10
@@ -67,121 +55,22 @@ const (
 	DefaultIdleTimeout = 120 * time.Second
 )
 
-var (
-	// dexOAuthScopes are the OAuth scopes requested when using Dex OIDC provider
-	dexOAuthScopes = []string{"openid", "profile", "email", "groups", "offline_access"}
-
-	// googleOAuthScopes are the OAuth scopes requested when using Google OAuth provider
-	googleOAuthScopes = []string{
-		"https://www.googleapis.com/auth/cloud-platform",
-		"https://www.googleapis.com/auth/userinfo.email",
-		"https://www.googleapis.com/auth/userinfo.profile",
-	}
-)
-
-// dexCACertPool builds a certificate pool from the system pool plus the CA
-// certificate(s) in caFile (PEM-encoded). Used for Dex deployments with a
-// private/internal CA. The resulting pool is passed explicitly to the mcp-oauth
-// server config and the Dex provider client — mcp-oauth no longer reads a CA
-// installed on http.DefaultTransport (see mcp-oauth #495/#498).
-func dexCACertPool(caFile string) (*x509.CertPool, error) {
-	// #nosec G304 -- caFile is a configuration value from operator, not user input
-	caCert, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read CA file %s: %w", caFile, err)
-	}
-
-	// Start from the system pool and add the custom CA (additive).
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		// If we can't load system certs, start with an empty pool
-		pool = x509.NewCertPool()
-	}
-	if !pool.AppendCertsFromPEM(caCert) {
-		return nil, fmt.Errorf("failed to parse CA certificate from %s", caFile)
-	}
-	return pool, nil
+// googleOAuthScopes are the OAuth scopes requested when using the Google
+// provider; oauthconfig has no variable for them.
+var googleOAuthScopes = []string{
+	"https://www.googleapis.com/auth/cloud-platform",
+	"https://www.googleapis.com/auth/userinfo.email",
+	"https://www.googleapis.com/auth/userinfo.profile",
 }
 
-// OAuthStorageType represents the type of token storage backend.
-type OAuthStorageType string
-
-const (
-	// OAuthStorageTypeMemory uses in-memory storage (default, not recommended for production)
-	OAuthStorageTypeMemory OAuthStorageType = "memory"
-	// OAuthStorageTypeValkey uses Valkey (Redis-compatible) for persistent storage
-	OAuthStorageTypeValkey OAuthStorageType = "valkey"
-)
-
-// OAuthStorageConfig holds configuration for OAuth token storage backend.
-type OAuthStorageConfig struct {
-	// Type is the storage backend type: "memory" or "valkey" (default: "memory")
-	Type OAuthStorageType
-
-	// Valkey configuration (used when Type is "valkey")
-	Valkey ValkeyStorageConfig
-}
-
-// ValkeyStorageConfig holds configuration for Valkey storage backend.
-type ValkeyStorageConfig struct {
-	// URL is the Valkey server address (e.g., "valkey.namespace.svc:6379")
-	URL string
-
-	// Username is the Valkey ACL user; empty authenticates as default.
-	Username string
-
-	// Password is the optional password for Valkey authentication
-	Password string
-
-	// TLSEnabled enables TLS for Valkey connections
-	TLSEnabled bool
-
-	// KeyPrefix is the prefix for all Valkey keys (default: "mcp:")
-	KeyPrefix string
-
-	// DB is the Valkey database number (default: 0)
-	DB int
-}
-
-// OAuthConfig holds MCP-specific OAuth configuration
-// Uses the mcp-oauth library's types directly to avoid duplication
+// OAuthConfig holds mcp-kubernetes's OAuth HTTP server configuration.
 type OAuthConfig struct {
 	// ServiceVersion is the version of mcp-kubernetes for instrumentation
 	ServiceVersion string
 
-	// BaseURL is the MCP server base URL (e.g., https://mcp.example.com)
-	BaseURL string
-
-	// Provider specifies the OAuth provider: "dex" or "google"
-	Provider string
-
-	// GoogleClientID is the Google OAuth Client ID
-	GoogleClientID string
-
-	// GoogleClientSecret is the Google OAuth Client Secret
-	GoogleClientSecret string
-
-	// DexIssuerURL is the Dex OIDC issuer URL
-	DexIssuerURL string
-
-	// DexClientID is the Dex OAuth Client ID
-	DexClientID string
-
-	// DexClientSecret is the Dex OAuth Client Secret
-	DexClientSecret string
-
-	// DexConnectorID is the optional Dex connector ID to bypass connector selection
-	DexConnectorID string
-
-	// DexCAFile is the path to a CA certificate file for Dex TLS verification
-	// Use this when Dex uses a private/internal CA
-	DexCAFile string
-
-	// DexKubernetesAuthenticatorClientID is the client ID of the Kubernetes authenticator
-	// in Dex (typically "dex-k8s-authenticator"). When set, requests tokens with this
-	// audience via Dex cross-client authentication, enabling the ID token to be used
-	// for Kubernetes API authentication.
-	DexKubernetesAuthenticatorClientID string
+	// Settings is mcp-oauth's configuration, read from the OAUTH_* variables
+	// by oauthconfig.SettingsFromEnv.
+	Settings oauthconfig.Settings
 
 	// DisableStreaming disables streaming for streamable-http transport
 	DisableStreaming bool
@@ -189,29 +78,9 @@ type OAuthConfig struct {
 	// DebugMode enables debug logging
 	DebugMode bool
 
-	// EncryptionKey is the AES-256 key for encrypting tokens at rest (32 bytes)
-	// If empty, tokens are stored unencrypted in memory
-	EncryptionKey []byte
-
 	// MaxRequestSize is the largest request body in bytes the server accepts;
 	// a larger one gets 413 Request Entity Too Large.
 	MaxRequestSize int64
-
-	// InitialAccessToken is the initial access token authorizing client
-	// registration (RFC 7591 section 1.2), not a per-client registration access
-	// token for managing an existing registration (RFC 7592).
-	InitialAccessToken string
-
-	// RegistrationAccessToken accepts the deprecated initial access token setting.
-	// Use InitialAccessToken instead.
-	RegistrationAccessToken string
-
-	// AllowPublicClientRegistration allows unauthenticated dynamic client registration
-	// WARNING: This can lead to DoS attacks. Default: false
-	AllowPublicClientRegistration bool
-
-	// MaxClientsPerIP limits the number of clients that can be registered per IP
-	MaxClientsPerIP int
 
 	// EnableHSTS enables HSTS header (for reverse proxy scenarios)
 	EnableHSTS bool
@@ -219,100 +88,20 @@ type OAuthConfig struct {
 	// AllowedOrigins is a comma-separated list of allowed CORS origins
 	AllowedOrigins string
 
-	// Interstitial configures the OAuth success page for custom URL schemes
-	// If nil, uses the default mcp-oauth interstitial page
-	Interstitial *oauthserver.InterstitialConfig
-
-	// TLSCertFile is the path to the TLS certificate file (PEM format)
-	// If both TLSCertFile and TLSKeyFile are provided, the server will use HTTPS
+	// TLSCertFile and TLSKeyFile are the PEM certificate and key; with both
+	// set the server uses HTTPS.
 	TLSCertFile string
-
-	// TLSKeyFile is the path to the TLS private key file (PEM format)
-	// If both TLSCertFile and TLSKeyFile are provided, the server will use HTTPS
-	TLSKeyFile string
+	TLSKeyFile  string
 
 	// InstrumentationProvider is the OpenTelemetry instrumentation provider for metrics/tracing
 	InstrumentationProvider *instrumentation.Provider
-
-	// Storage configures the token storage backend
-	// Defaults to in-memory storage if not specified
-	Storage OAuthStorageConfig
-
-	// RedirectURISecurity configures security validation for redirect URIs
-	// All options default to secure values in mcp-oauth
-	RedirectURISecurity RedirectURISecurityConfig
-
-	// TrustedPublicRegistrationSchemes lists URI schemes allowed for unauthenticated
-	// client registration. Enables Cursor/VSCode without registration tokens.
-	// Best suited for internal/development deployments due to platform-specific
-	// limitations in custom URI scheme security. Schemes must conform to RFC 3986.
-	TrustedPublicRegistrationSchemes []string
-
-	// DisableStrictSchemeMatching allows mixed scheme clients to register without token
-	DisableStrictSchemeMatching bool
-
-	// EnableCIMD enables Client ID Metadata Documents per MCP 2025-11-25.
-	// When enabled, clients can use HTTPS URLs as client identifiers.
-	// Default: true (enabled for MCP 2025-11-25 compliance)
-	EnableCIMD bool
-
-	// CIMDAllowPrivateIPs allows CIMD metadata URLs to resolve to private/internal IPs.
-	// See cmd.OAuthServeConfig.CIMDAllowPrivateIPs for detailed documentation.
-	// Default: false (blocked for security)
-	CIMDAllowPrivateIPs bool
-	CIMDPrivateIPHosts  []string
-
-	// CIMDPreRegisteredClientMetadata and CIMDRestrictClientMetadata map to
-	// mcp-oauth PreRegisteredClientMetadata and RestrictClientMetadata.
-	CIMDPreRegisteredClientMetadata []oauthserver.ClientMetadata
-	CIMDRestrictClientMetadata      bool
-
-	// TrustedAudiences lists client IDs whose tokens are accepted for SSO.
-	// When upstream aggregators (like muster) forward a user's ID token,
-	// mcp-kubernetes will accept it if the token's audience matches any
-	// entry in this list. This enables Single Sign-On across the MCP ecosystem.
-	//
-	// Security:
-	//   - Only explicitly listed client IDs are trusted
-	//   - Tokens must still be from the configured issuer (Dex/Google)
-	//   - The IdP's cryptographic signature proves token authenticity
-	//
-	// Example: ["muster-client", "another-aggregator"]
-	TrustedAudiences []string
-
-	// SSOAllowPrivateIPs allows JWKS endpoints (used for SSO token validation) that
-	// resolve to private IP addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).
-	// This is required when your IdP (like Dex) runs on a private network.
-	// Maps to AllowPrivateIPJWKS in mcp-oauth v0.2.40+.
-	// WARNING: Reduces SSRF protection. Only enable for internal deployments.
-	// Default: false (blocked for security)
-	SSOAllowPrivateIPs bool
-}
-
-// RedirectURISecurityConfig holds configuration for redirect URI security validation.
-// All options default to secure values in mcp-oauth. Use Disable* flags to opt-out.
-type RedirectURISecurityConfig struct {
-	// AllowPrivateIPRedirectURIs allows private IP addresses in redirect URIs
-	AllowPrivateIPRedirectURIs bool
-	PrivateIPRedirectURIHosts  []string
-
-	// AllowLinkLocalRedirectURIs allows link-local addresses (169.254.x.x)
-	AllowLinkLocalRedirectURIs bool
-
-	// DisableDNSValidation disables hostname resolution checks
-	DisableDNSValidation bool
-
-	// DisableDNSValidationStrict disables fail-closed DNS validation
-	DisableDNSValidationStrict bool
-
-	// DisableAuthorizationTimeValidation disables redirect URI checks at auth time
-	DisableAuthorizationTimeValidation bool
 }
 
 // OAuthHTTPServer wraps an MCP server with OAuth 2.1 authentication
 type OAuthHTTPServer struct {
 	mcpServer               *mcpserver.MCPServer
 	oauthServer             *oauth.Server
+	oauthCleanup            func(context.Context) error
 	oauthHandler            *handler.Handler
 	tokenStore              storage.TokenStore
 	httpServer              *http.Server
@@ -322,239 +111,18 @@ type OAuthHTTPServer struct {
 	healthChecker           *HealthChecker
 }
 
-// createOAuthServer creates an OAuth server using mcp-oauth library directly
-func createOAuthServer(config OAuthConfig) (*oauth.Server, storage.TokenStore, error) {
+// createOAuthServer creates the OAuth server from mcp-oauth's settings. The
+// cleanup shuts it down and closes its storage.
+func createOAuthServer(config OAuthConfig) (*oauth.Server, func(context.Context) error, error) {
 	logger := slog.Default()
-	if config.RegistrationAccessToken != "" {
-		logger.Warn("DEPRECATED: OAuthConfig.RegistrationAccessToken is set; use InitialAccessToken")
-		if config.InitialAccessToken == "" {
-			config.InitialAccessToken = config.RegistrationAccessToken
-		}
+	if config.Settings.Server == nil {
+		return nil, nil, fmt.Errorf("OAuth server settings are required")
 	}
-
-	redirectURL := config.BaseURL + "/oauth/callback"
-	var provider providers.Provider
-	var err error
-
-	// dexCAPool, when set from DexCAFile, is the CA pool for verifying an
-	// internal-CA Dex. It is passed explicitly to the Dex provider client, the
-	// mcp-oauth server's forwarded-ID-token JWKS validation (Config.JWKSRootCAs),
-	// and any trusted-issuer JWKS. nil = system pool. mcp-oauth no longer reads a
-	// CA installed on http.DefaultTransport (mcp-oauth #495/#498).
-	var dexCAPool *x509.CertPool
-
-	switch config.Provider {
-	case OAuthProviderDex:
-		// Build scopes list, adding cross-client audience if configured
-		scopes := make([]string, len(dexOAuthScopes))
-		copy(scopes, dexOAuthScopes)
-		if config.DexKubernetesAuthenticatorClientID != "" {
-			// Request cross-client audience for Kubernetes API authentication
-			// See: https://dexidp.io/docs/custom-scopes-claims-clients/#cross-client-trust-and-authorized-party
-			audienceScope := "audience:server:client_id:" + config.DexKubernetesAuthenticatorClientID
-			scopes = append(scopes, audienceScope)
-			logger.Info("Requesting cross-client audience for Kubernetes API authentication",
-				"kubernetesAuthenticatorClientID", config.DexKubernetesAuthenticatorClientID)
-		}
-
-		dexConfig := &dex.Config{
-			IssuerURL:    config.DexIssuerURL,
-			ClientID:     config.DexClientID,
-			ClientSecret: config.DexClientSecret,
-			RedirectURL:  redirectURL,
-			Scopes:       scopes,
-		}
-		// Add optional connector ID if provided (bypasses connector selection)
-		if config.DexConnectorID != "" {
-			dexConfig.ConnectorID = config.DexConnectorID
-		}
-		// Configure custom CA if provided. The pool is used for BOTH the Dex
-		// provider client (discovery, code flow, userinfo) AND — passed
-		// explicitly below via serverConfig.JWKSRootCAs / trusted-issuer RootCAs
-		// — the SSO forwarded-ID-token JWKS validation. mcp-oauth no longer reads
-		// a CA installed on http.DefaultTransport (#495/#498), so without passing
-		// the pool explicitly, forwarded ID tokens from an internal-CA Dex would
-		// fail with "x509: certificate signed by unknown authority".
-		if config.DexCAFile != "" {
-			pool, err := dexCACertPool(config.DexCAFile)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to load Dex CA: %w", err)
-			}
-			dexCAPool = pool
-			dexConfig.RootCAs = pool
-			logger.Info("Using custom CA for Dex TLS verification", "caFile", config.DexCAFile)
-		}
-		provider, err = dex.NewProvider(dexConfig)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create Dex provider: %w", err)
-		}
-		logger.Info("Using Dex OIDC provider", "issuer", config.DexIssuerURL)
-
-	case OAuthProviderGoogle:
-		provider, err = google.NewProvider(&google.Config{
-			ClientID:     config.GoogleClientID,
-			ClientSecret: config.GoogleClientSecret,
-			RedirectURL:  redirectURL,
-			Scopes:       googleOAuthScopes,
-		})
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create Google provider: %w", err)
-		}
-		logger.Info("Using Google OAuth provider")
-
-	default:
-		return nil, nil, fmt.Errorf("unsupported OAuth provider: %s (supported: %s, %s)", config.Provider, OAuthProviderDex, OAuthProviderGoogle)
+	settings := withServerDefaults(config.Settings)
+	serverConfig := *settings.Server
+	if settings.Logger == nil {
+		settings.Logger = logger
 	}
-
-	// Create storage backend based on configuration
-	// Both memory.Store and valkey.Store implement TokenStore, ClientStore, and FlowStore
-	var tokenStore storage.TokenStore
-	var clientStore storage.ClientStore
-	var flowStore storage.FlowStore
-
-	switch config.Storage.Type {
-	case OAuthStorageTypeValkey:
-		if config.Storage.Valkey.URL == "" {
-			return nil, nil, fmt.Errorf("valkey URL is required when using valkey storage (--valkey-url or VALKEY_URL)")
-		}
-
-		// Configure Valkey storage
-		valkeyConfig := valkey.Config{
-			Address:   config.Storage.Valkey.URL,
-			Username:  config.Storage.Valkey.Username,
-			Password:  config.Storage.Valkey.Password,
-			DB:        config.Storage.Valkey.DB,
-			KeyPrefix: config.Storage.Valkey.KeyPrefix,
-			Logger:    logger,
-			// Every release on this key prefix writes the family revocation
-			// marker first (mcp-oauth v1.17.2 or newer), so an unindexed
-			// namespace can be indexed while serving.
-			MigrateFamilyRevocationIndex: true,
-		}
-
-		// Configure TLS if enabled
-		if config.Storage.Valkey.TLSEnabled {
-			valkeyConfig.TLS = &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			}
-		}
-
-		// Set default key prefix if not specified
-		if valkeyConfig.KeyPrefix == "" {
-			valkeyConfig.KeyPrefix = valkey.DefaultKeyPrefix
-		}
-
-		var valkeyOpts []valkey.Option
-		if len(config.EncryptionKey) > 0 {
-			encryptor, err := security.NewEncryptor(config.EncryptionKey)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to create encryptor for Valkey storage: %w", err)
-			}
-			valkeyOpts = append(valkeyOpts, valkey.WithEncryptor(encryptor))
-		}
-
-		valkeyStore, err := valkey.New(valkeyConfig, valkeyOpts...)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create Valkey storage: %w", err)
-		}
-		if len(config.EncryptionKey) > 0 {
-			logger.Info("Token encryption at rest enabled for Valkey storage (AES-256-GCM)")
-		}
-
-		// Valkey store implements all required interfaces
-		tokenStore = valkeyStore
-		clientStore = valkeyStore
-		flowStore = valkeyStore
-		logger.Info("Using Valkey storage backend", "address", config.Storage.Valkey.URL, "tls", config.Storage.Valkey.TLSEnabled)
-
-	case OAuthStorageTypeMemory, "":
-		var memOpts []memory.Option
-		if len(config.EncryptionKey) > 0 {
-			encryptor, err := security.NewEncryptor(config.EncryptionKey)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to create encryptor: %w", err)
-			}
-			memOpts = append(memOpts, memory.WithEncryptor(encryptor))
-		}
-		memStore := memory.New(memOpts...)
-		tokenStore = memStore
-		clientStore = memStore
-		flowStore = memStore
-		if config.Storage.Type == "" {
-			logger.Info("Using in-memory storage backend (default)")
-		} else {
-			logger.Info("Using in-memory storage backend")
-		}
-
-	default:
-		return nil, nil, fmt.Errorf("unsupported OAuth storage type: %s (supported: memory, valkey)", config.Storage.Type)
-	}
-
-	// Set defaults
-	maxClientsPerIP := config.MaxClientsPerIP
-	if maxClientsPerIP == 0 {
-		maxClientsPerIP = DefaultMaxClientsPerIP
-	}
-
-	// Create server configuration using library types directly
-	serverConfig := &oauthserver.Config{
-		Issuer:                        config.BaseURL,
-		RefreshTokenTTL:               int64(DefaultRefreshTokenTTL.Seconds()),
-		AllowRefreshTokenRotation:     true,  // OAuth 2.1 best practice
-		RequirePKCE:                   true,  // OAuth 2.1 requirement
-		AllowPKCEPlain:                false, // Only S256, not plain
-		AllowPublicClientRegistration: config.AllowPublicClientRegistration,
-		InitialAccessToken:            config.InitialAccessToken,
-		MaxClientsPerIP:               maxClientsPerIP,
-
-		// Enable Client ID Metadata Documents (CIMD) per MCP 2025-11-25
-		// Allows clients to use HTTPS URLs as client identifiers
-		// The authorization server fetches client metadata from that URL
-		// Configurable via config.EnableCIMD (defaults to true for MCP compliance)
-		EnableClientIDMetadataDocuments: config.EnableCIMD,
-
-		// Allow CIMD metadata URLs that resolve to private IP addresses
-		// Required for internal deployments where MCP servers communicate over private networks
-		AllowPrivateIPClientMetadata:      config.CIMDAllowPrivateIPs, //nolint:staticcheck // SA1019: current deployment flags require the library's compatibility fields.
-		AllowPrivateIPClientMetadataHosts: config.CIMDPrivateIPHosts,  //nolint:staticcheck // SA1019: current deployment flags require the library's compatibility fields.
-		PreRegisteredClientMetadata:       config.CIMDPreRegisteredClientMetadata,
-		RestrictClientMetadata:            config.CIMDRestrictClientMetadata,
-
-		// Trusted scheme registration for Cursor/VSCode compatibility
-		// Allows unauthenticated registration for clients using these schemes only
-		TrustedPublicRegistrationSchemes: config.TrustedPublicRegistrationSchemes,
-		DisableStrictSchemeMatching:      config.DisableStrictSchemeMatching,
-
-		// Redirect URI Security Configuration
-		// mcp-oauth defaults to secure values; we pass explicit disable flags
-		AllowPrivateIPRedirectURIs:         config.RedirectURISecurity.AllowPrivateIPRedirectURIs, //nolint:staticcheck // SA1019: current deployment flags require the library's compatibility fields.
-		AllowPrivateIPRedirectURIHosts:     config.RedirectURISecurity.PrivateIPRedirectURIHosts,
-		AllowLinkLocalRedirectURIs:         config.RedirectURISecurity.AllowLinkLocalRedirectURIs,
-		DisableDNSValidation:               config.RedirectURISecurity.DisableDNSValidation,
-		DisableDNSValidationStrict:         config.RedirectURISecurity.DisableDNSValidationStrict,
-		DisableAuthorizationTimeValidation: config.RedirectURISecurity.DisableAuthorizationTimeValidation,
-
-		// AllowPrivateIPJWKS for JWKS fetching from internal IdPs (mcp-oauth v0.2.40+)
-		// Enables SSO token forwarding when IdP (e.g., Dex) is on a private network
-		AllowPrivateIPJWKS: config.SSOAllowPrivateIPs, //nolint:staticcheck // SA1019: current forwarding deployments require this compatibility field.
-
-		// JWKSRootCAs is the CA pool for verifying the forwarded-ID-token JWKS
-		// endpoint's TLS (mcp-oauth #495/#498). Built from DexCAFile; nil = system
-		// pool. Replaces the previous http.DefaultTransport CA install.
-		JWKSRootCAs:           dexCAPool,
-		ClientMetadataRootCAs: dexCAPool,
-	}
-
-	if config.DebugMode {
-		logger.Info("Client registration configuration", "allow_public", config.AllowPublicClientRegistration, "has_token", config.InitialAccessToken != "")
-	}
-
-	// Configure interstitial page branding if provided
-	if config.Interstitial != nil {
-		serverConfig.Interstitial = config.Interstitial
-	}
-
-	var opts []oauth.ServerOption
 
 	// Instrumentation for mcp-oauth internal metrics (CIMD, rate limiting, etc.)
 	// Uses Prometheus exporter to expose metrics alongside mcp-kubernetes metrics.
@@ -567,96 +135,83 @@ func createOAuthServer(config OAuthConfig) (*oauth.Server, storage.TokenStore, e
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create instrumentation: %w", err)
 	}
-	opts = append(opts, oauth.WithInstrumentation(inst))
+	settings.Instrumentation = inst
 
-	// Set up audit logging (always enabled for security)
-	auditor := security.NewAuditor(logger, true)
-	opts = append(opts, oauth.WithAuditor(auditor))
-	logger.Info("Security audit logging enabled")
-
-	// Set up IP-based rate limiting
+	maxClientsPerIP := serverConfig.MaxClientsPerIP
+	if maxClientsPerIP == 0 {
+		maxClientsPerIP = DefaultMaxClientsPerIP
+	}
 	ipRateLimiter := security.NewRateLimiter(DefaultIPRateLimit, DefaultIPBurst, logger)
-	opts = append(opts, oauth.WithRateLimiter(ipRateLimiter))
-	logger.Info("IP-based rate limiting enabled", "rate", DefaultIPRateLimit, "burst", DefaultIPBurst)
-
-	// Set up user-based rate limiting
 	userRateLimiter := security.NewRateLimiter(DefaultUserRateLimit, DefaultUserBurst, logger)
-	opts = append(opts, oauth.WithUserRateLimiter(userRateLimiter))
-	logger.Info("User-based rate limiting enabled", "rate", DefaultUserRateLimit, "burst", DefaultUserBurst)
-
-	// Set up client registration rate limiting with configured maxClientsPerIP
-	// This aligns the rate limiter with the server's MaxClientsPerIP configuration
 	clientRegRL := security.NewClientRegistrationRateLimiterWithConfig(
 		maxClientsPerIP,
 		security.DefaultRegistrationWindow,
 		security.DefaultMaxRegistrationEntries,
 		logger,
 	)
-	opts = append(opts, oauth.WithClientRegistrationRateLimiter(clientRegRL))
-	logger.Info("Client registration rate limiting enabled",
-		"maxClientsPerIP", maxClientsPerIP,
-		"window", security.DefaultRegistrationWindow)
-
-	if len(config.TrustedAudiences) > 0 {
-		opts = append(opts, oauthserver.WithTrustedAudiences(config.TrustedAudiences))
-	}
-
-	// Create OAuth server
-	server, err := oauth.NewServer(
-		provider,
-		tokenStore,  // TokenStore
-		clientStore, // ClientStore
-		flowStore,   // FlowStore
-		serverConfig,
-		logger,
-		opts...,
+	runtime, cleanup, err := oauthconfig.Setup(settings,
+		oauth.WithAuditor(security.NewAuditor(logger, true)),
+		oauth.WithRateLimiter(ipRateLimiter),
+		oauth.WithUserRateLimiter(userRateLimiter),
+		oauth.WithClientRegistrationRateLimiter(clientRegRL),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create OAuth server: %w", err)
 	}
+	logger.Info("OAuth server created", "issuer", serverConfig.Issuer,
+		"storage", storageName(settings), "trustedIssuers", len(settings.TrustedIssuers),
+		"accessTokenFormat", cmp.Or(serverConfig.AccessTokenFormat, oauthserver.AccessTokenFormatOpaque),
+		"ipRateLimit", DefaultIPRateLimit, "userRateLimit", DefaultUserRateLimit, "maxClientsPerIP", maxClientsPerIP)
+	return runtime.Server, cleanup, nil
+}
 
-	return server, tokenStore, nil
+// withServerDefaults returns a copy of settings with what mcp-kubernetes adds
+// to mcp-oauth's settings: Client ID Metadata Documents are fetched through
+// the Dex CA, the Google provider requests googleOAuthScopes, and Valkey
+// indexes family revocations while serving (every release on a key prefix
+// writes the marker first, mcp-oauth v1.17.2 or newer).
+func withServerDefaults(settings oauthconfig.Settings) oauthconfig.Settings {
+	serverConfig := *settings.Server
+	if settings.Dex != nil && serverConfig.ClientMetadataRootCAs == nil {
+		serverConfig.ClientMetadataRootCAs = settings.Dex.RootCAs
+	}
+	settings.Server = &serverConfig
+	if settings.Google != nil && len(settings.Google.Scopes) == 0 {
+		googleConfig := *settings.Google
+		googleConfig.Scopes = append([]string(nil), googleOAuthScopes...)
+		settings.Google = &googleConfig
+	}
+	if settings.Valkey != nil {
+		valkeyConfig := *settings.Valkey
+		valkeyConfig.MigrateFamilyRevocationIndex = true
+		settings.Valkey = &valkeyConfig
+	}
+	return settings
+}
+
+func storageName(settings oauthconfig.Settings) string {
+	if settings.Valkey != nil {
+		return "valkey"
+	}
+	return "memory"
 }
 
 // NewOAuthHTTPServer creates a new OAuth-enabled HTTP server
 func NewOAuthHTTPServer(mcpServer *mcpserver.MCPServer, serverType string, config OAuthConfig) (*OAuthHTTPServer, error) {
-	oauthServer, tokenStore, err := createOAuthServer(config)
+	oauthServer, cleanup, err := createOAuthServer(config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create OAuth server: %w", err)
+		return nil, err
 	}
-
-	// Create HTTP handler
-	oauthHandler := handler.New(oauthServer, oauthServer.Logger)
 
 	return &OAuthHTTPServer{
 		mcpServer:               mcpServer,
 		oauthServer:             oauthServer,
-		oauthHandler:            oauthHandler,
-		tokenStore:              tokenStore,
+		oauthCleanup:            cleanup,
+		oauthHandler:            handler.New(oauthServer, oauthServer.Logger),
+		tokenStore:              oauthServer.TokenStore(),
 		serverType:              serverType,
 		disableStreaming:        config.DisableStreaming,
 		instrumentationProvider: config.InstrumentationProvider,
-	}, nil
-}
-
-// CreateOAuthServer creates an OAuth server for use with HTTP transport
-// This allows creating the server before the HTTP server to inject the token store
-func CreateOAuthServer(config OAuthConfig) (*oauth.Server, storage.TokenStore, error) {
-	return createOAuthServer(config)
-}
-
-// NewOAuthHTTPServerWithServer creates a new OAuth-enabled HTTP server with an existing OAuth server
-func NewOAuthHTTPServerWithServer(mcpServer *mcpserver.MCPServer, serverType string, oauthServer *oauth.Server, tokenStore storage.TokenStore, disableStreaming bool) (*OAuthHTTPServer, error) {
-	// Create HTTP handler
-	oauthHandler := handler.New(oauthServer, oauthServer.Logger)
-
-	return &OAuthHTTPServer{
-		mcpServer:        mcpServer,
-		oauthServer:      oauthServer,
-		oauthHandler:     oauthHandler,
-		tokenStore:       tokenStore,
-		serverType:       serverType,
-		disableStreaming: disableStreaming,
 	}, nil
 }
 
@@ -803,8 +358,8 @@ func (s *OAuthHTTPServer) Start(addr string, config OAuthConfig) error {
 // Shutdown gracefully shuts down the server
 func (s *OAuthHTTPServer) Shutdown(ctx context.Context) error {
 	// Shutdown OAuth server (handles rate limiters, storage cleanup, etc.)
-	if s.oauthServer != nil {
-		if err := s.oauthServer.Shutdown(ctx); err != nil {
+	if s.oauthCleanup != nil {
+		if err := s.oauthCleanup(ctx); err != nil {
 			return fmt.Errorf("failed to shutdown OAuth server: %w", err)
 		}
 	}

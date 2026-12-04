@@ -1,0 +1,109 @@
+suite: OAuth ID-JAG redemption
+templates:
+  - templates/deployment.yaml
+set:
+  replicaCount: 1
+  mcpKubernetes.oauth.enabled: true
+  mcpKubernetes.oauth.baseURL: https://mcp.example.com
+  mcpKubernetes.oauth.existingSecret: oauth-credentials
+  mcpKubernetes.oauth.dex.issuerURL: https://dex.example.com
+  mcpKubernetes.oauth.dex.clientID: mcp-kubernetes
+tests:
+  - it: renders none of the ID-JAG settings by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ACCESS_TOKEN_FORMAT
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PRE_REGISTERED_CLIENTS
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+          any: true
+
+  - it: trusts Dex as the IdP Authorization Server with JWT access tokens and a pre-registered client
+    set:
+      mcpKubernetes.oauth.accessTokenFormat: jwt
+      mcpKubernetes.oauth.dex.idJAG.enabled: true
+      mcpKubernetes.oauth.preRegisteredClients:
+        - client_id: muster
+          grant_types: [urn:ietf:params:oauth:grant-type:jwt-bearer]
+          token_endpoint_auth_method: private_key_jwt
+          token_endpoint_auth_signing_alg: ES256
+          jwks:
+            keys:
+              - {kty: EC, crv: P-256, kid: muster-1, x: f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU, y: x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ACCESS_TOKEN_FORMAT
+            value: jwt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"audiences":["https://mcp.example.com"],"idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.example.com/keys"}]'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PRE_REGISTERED_CLIENTS
+            value: '[{"client_id":"muster","grant_types":["urn:ietf:params:oauth:grant-type:jwt-bearer"],"jwks":{"keys":[{"crv":"P-256","kid":"muster-1","kty":"EC","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]},"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_signing_alg":"ES256"}]'
+
+  - it: verifies the Dex JWKS endpoint with the Dex CA
+    set:
+      mcpKubernetes.oauth.accessTokenFormat: jwt
+      mcpKubernetes.oauth.dex.idJAG.enabled: true
+      mcpKubernetes.oauth.dex.idJAG.jwksURI: https://dex.internal/keys
+      mcpKubernetes.oauth.dex.caSecret.name: dex-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_TRUSTED_ISSUERS
+            value: '[{"audiences":["https://mcp.example.com"],"caFile":"/etc/ssl/certs/dex-ca/ca.crt","idPAuthorizationServer":true,"issuer":"https://dex.example.com","jwksURI":"https://dex.internal/keys"}]'
+
+  - it: refuses ID-JAG redemption with opaque access tokens
+    set:
+      mcpKubernetes.oauth.dex.idJAG.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "mcpKubernetes.oauth.dex.idJAG.enabled requires mcpKubernetes.oauth.accessTokenFormat: jwt"
+
+  - it: sets the OAuth server through OAUTH_* variables, not the deprecated flags
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ISSUER
+            value: https://mcp.example.com
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS
+            value: "true"
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --max-clients-per-ip=10
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --allow-public-registration=false
+
+  - it: refuses a private key in a pre-registered client
+    set:
+      mcpKubernetes.oauth.preRegisteredClients:
+        - client_id: muster
+          grant_types: [urn:ietf:params:oauth:grant-type:jwt-bearer]
+          token_endpoint_auth_method: private_key_jwt
+          token_endpoint_auth_signing_alg: ES256
+          jwks:
+            keys:
+              - {kty: EC, crv: P-256, x: f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU, y: x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0, d: private}
+    asserts:
+      - failedTemplate: {}

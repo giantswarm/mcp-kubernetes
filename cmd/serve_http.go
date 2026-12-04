@@ -114,7 +114,7 @@ func runOAuthHTTPServer(mcpSrv *mcpserver.MCPServer, addr string, ctx context.Co
 
 	slog.Info("OAuth-enabled HTTP server starting",
 		"addr", addr,
-		"base_url", config.BaseURL,
+		"base_url", config.Settings.Server.Issuer,
 		"mcp_endpoint", "/mcp",
 		"health_endpoints", []string{"/healthz", "/readyz"},
 		"oauth_endpoints", []string{

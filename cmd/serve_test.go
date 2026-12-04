@@ -209,18 +209,8 @@ func TestRunServeWithInCluster(t *testing.T) {
 				BurstLimit:         30,
 				DebugMode:          false,
 				InCluster:          tt.inCluster,
-				OAuth: OAuthServeConfig{
-					Enabled:                 false,
-					BaseURL:                 "",
-					GoogleClientID:          "",
-					GoogleClientSecret:      "",
-					DisableStreaming:        false,
-					InitialAccessToken:      "",
-					AllowPublicRegistration: false,
-					MaxClientsPerIP:         10,
-					EncryptionKey:           "",
-				},
-				DownstreamOAuth: false,
+				OAuth:              OAuthServeConfig{Enabled: false},
+				DownstreamOAuth:    false,
 			}
 			err := runServe(config)
 
@@ -271,42 +261,6 @@ func TestCIMDEnvVarParsing(t *testing.T) {
 		expectedResult bool // expected final value when flag is set
 	}{
 		// ENABLE_CIMD tests
-		{
-			name:          "ENABLE_CIMD=true enables CIMD",
-			envVar:        "ENABLE_CIMD",
-			envValue:      "true",
-			flagName:      "enable-cimd",
-			expectedValue: true,
-		},
-		{
-			name:          "ENABLE_CIMD=false disables CIMD",
-			envVar:        "ENABLE_CIMD",
-			envValue:      "false",
-			flagName:      "enable-cimd",
-			expectedValue: false,
-		},
-		{
-			name:          "ENABLE_CIMD=1 enables CIMD",
-			envVar:        "ENABLE_CIMD",
-			envValue:      "1",
-			flagName:      "enable-cimd",
-			expectedValue: true,
-		},
-		{
-			name:          "ENABLE_CIMD=0 disables CIMD",
-			envVar:        "ENABLE_CIMD",
-			envValue:      "0",
-			flagName:      "enable-cimd",
-			expectedValue: false,
-		},
-		{
-			name:          "ENABLE_CIMD invalid value uses default",
-			envVar:        "ENABLE_CIMD",
-			envValue:      "invalid",
-			flagName:      "enable-cimd",
-			expectedValue: true, // default is true
-			expectWarning: true,
-		},
 		// CIMD_ALLOW_PRIVATE_IPS tests
 		{
 			name:          "CIMD_ALLOW_PRIVATE_IPS=true enables private IPs",
@@ -329,46 +283,6 @@ func TestCIMDEnvVarParsing(t *testing.T) {
 			flagName:      "cimd-allow-private-ips",
 			expectedValue: false, // default is false
 			expectWarning: true,
-		},
-		{
-			name:          "CIMD_RESTRICT_CLIENT_METADATA=true restricts client metadata",
-			envVar:        "CIMD_RESTRICT_CLIENT_METADATA",
-			envValue:      "true",
-			flagName:      "cimd-restrict-client-metadata",
-			expectedValue: true,
-		},
-		{
-			name:          "CIMD_RESTRICT_CLIENT_METADATA invalid value is refused",
-			envVar:        "CIMD_RESTRICT_CLIENT_METADATA",
-			envValue:      "notabool",
-			flagName:      "cimd-restrict-client-metadata",
-			expectedValue: false,
-			expectError:   true,
-		},
-		{
-			name:          "CIMD_RESTRICT_CLIENT_METADATA=false disables restriction",
-			envVar:        "CIMD_RESTRICT_CLIENT_METADATA",
-			envValue:      "false",
-			flagName:      "cimd-restrict-client-metadata",
-			expectedValue: false,
-		},
-		{
-			name:           "explicit false restriction flag overrides invalid environment value",
-			envVar:         "CIMD_RESTRICT_CLIENT_METADATA",
-			envValue:       "notabool",
-			flagName:       "cimd-restrict-client-metadata",
-			setFlag:        true,
-			flagValue:      false,
-			expectedResult: false,
-		},
-		{
-			name:           "explicit true restriction flag overrides invalid environment value",
-			envVar:         "CIMD_RESTRICT_CLIENT_METADATA",
-			envValue:       "notabool",
-			flagName:       "cimd-restrict-client-metadata",
-			setFlag:        true,
-			flagValue:      true,
-			expectedResult: true,
 		},
 		// SSO_ALLOW_PRIVATE_IPS tests (mcp-oauth v0.2.40+)
 		{
@@ -408,15 +322,6 @@ func TestCIMDEnvVarParsing(t *testing.T) {
 			expectWarning: true,
 		},
 		// Flag overrides env var
-		{
-			name:           "flag overrides ENABLE_CIMD env var",
-			envVar:         "ENABLE_CIMD",
-			envValue:       "true",
-			flagName:       "enable-cimd",
-			setFlag:        true,
-			flagValue:      false,
-			expectedResult: false, // flag wins
-		},
 		{
 			name:           "flag overrides CIMD_ALLOW_PRIVATE_IPS env var",
 			envVar:         "CIMD_ALLOW_PRIVATE_IPS",
@@ -591,61 +496,6 @@ func TestSplitAndTrimAudiences(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := splitAndTrimAudiences(tt.input)
 			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-// TestOAuthTrustedAudiencesEnvVar tests that OAUTH_TRUSTED_AUDIENCES is correctly
-// parsed and applied when the --trusted-audiences flag is not set.
-func TestOAuthTrustedAudiencesEnvVar(t *testing.T) {
-	tests := []struct {
-		name          string
-		envValue      string
-		flagValue     []string
-		expectedValue []string
-	}{
-		{
-			name:          "env var sets trusted audiences",
-			envValue:      "muster-client,another-aggregator",
-			flagValue:     nil,
-			expectedValue: []string{"muster-client", "another-aggregator"},
-		},
-		{
-			name:          "env var with whitespace is trimmed",
-			envValue:      " muster-client , another-aggregator ",
-			flagValue:     nil,
-			expectedValue: []string{"muster-client", "another-aggregator"},
-		},
-		{
-			name:          "flag overrides env var",
-			envValue:      "env-client",
-			flagValue:     []string{"flag-client"},
-			expectedValue: []string{"flag-client"},
-		},
-		{
-			name:          "empty env var returns nil",
-			envValue:      "",
-			flagValue:     nil,
-			expectedValue: nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Set environment variable
-			if tt.envValue != "" {
-				t.Setenv("OAUTH_TRUSTED_AUDIENCES", tt.envValue)
-			}
-
-			// Simulate the logic from runServe
-			var result []string
-			if len(tt.flagValue) > 0 {
-				result = tt.flagValue
-			} else if envVal := os.Getenv("OAUTH_TRUSTED_AUDIENCES"); envVal != "" {
-				result = splitAndTrimAudiences(envVal)
-			}
-
-			assert.Equal(t, tt.expectedValue, result)
 		})
 	}
 }

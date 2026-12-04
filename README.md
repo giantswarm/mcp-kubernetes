@@ -68,28 +68,51 @@ mcp-kubernetes serve --in-cluster
 #### OAuth 2.1 Authentication
 Uses OAuth 2.1 with Dex OIDC (default) or Google OAuth provider for secure, token-based authentication (available for HTTP transports only).
 
+The OAuth server reads its settings from the `OAUTH_*` environment variables of
+mcp-oauth's [`oauthconfig`](https://github.com/giantswarm/mcp-oauth/blob/main/oauthconfig/doc.go).
+Every secret also takes a `_FILE` variant naming a file that holds it.
+
 ```bash
 # Start with Dex OAuth authentication (default provider)
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-base-url=https://mcp.example.com \
-  --dex-issuer-url=https://dex.example.com \
-  --dex-client-id=mcp-kubernetes \
-  --dex-client-secret=YOUR_DEX_SECRET \
-  --dex-connector-id=github \
-  --initial-access-token=YOUR_SECURE_TOKEN
+export OAUTH_ISSUER=https://mcp.example.com
+export OAUTH_DEX_ISSUER_URL=https://dex.example.com
+export OAUTH_DEX_CLIENT_ID=mcp-kubernetes
+export OAUTH_DEX_CLIENT_SECRET=YOUR_DEX_SECRET
+export OAUTH_DEX_CONNECTOR_ID=github
+export OAUTH_INITIAL_ACCESS_TOKEN=YOUR_SECURE_TOKEN
+mcp-kubernetes serve --transport=streamable-http --enable-oauth
 
 # Or use Google OAuth provider
-mcp-kubernetes serve \
-  --transport=streamable-http \
-  --enable-oauth \
-  --oauth-provider=google \
-  --oauth-base-url=https://mcp.example.com \
-  --google-client-id=YOUR_CLIENT_ID \
-  --google-client-secret=YOUR_CLIENT_SECRET \
-  --initial-access-token=YOUR_SECURE_TOKEN
+export OAUTH_ISSUER=https://mcp.example.com
+export OAUTH_PROVIDER=google
+export OAUTH_GOOGLE_CLIENT_ID=YOUR_CLIENT_ID
+export OAUTH_GOOGLE_CLIENT_SECRET=YOUR_CLIENT_SECRET
+export OAUTH_INITIAL_ACCESS_TOKEN=YOUR_SECURE_TOKEN
+mcp-kubernetes serve --transport=streamable-http --enable-oauth
 ```
+
+mcp-kubernetes defaults `OAUTH_PROVIDER` to `dex` and
+`OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS` to `true`.
+
+The OAuth flags (`--oauth-base-url`, `--dex-*`, `--google-*`, `--valkey-*`,
+`--initial-access-token`, ...) and their environment variables (`DEX_ISSUER_URL`,
+`VALKEY_URL`, `ENABLE_CIMD`, ...) are deprecated aliases of the `OAUTH_*`
+variables and log a warning. They are removed in a later release, once every
+installation sets the `OAUTH_*` variables. An `OAUTH_*`
+variable that is set wins over its deprecated alias. These flags keep working
+because `oauthconfig` has no variable for them: `--allow-private-ip-redirect-uris`
+(deprecated), `--allow-link-local-redirect-uris`, `--disable-dns-validation`,
+`--disable-dns-validation-strict`, `--disable-authorization-time-validation`,
+`--disable-strict-scheme-matching`, `--cimd-allow-private-ips` (deprecated) and
+`--sso-allow-private-ips`.
+
+**ID-JAG redemption** (the MCP Enterprise-Managed Authorization extension): with
+`OAUTH_ACCESS_TOKEN_FORMAT=jwt`, a `private_key_jwt` client in
+`OAUTH_PRE_REGISTERED_CLIENTS` whose `grant_types` include
+`urn:ietf:params:oauth:grant-type:jwt-bearer`, and Dex in `OAUTH_TRUSTED_ISSUERS`
+with `"idPAuthorizationServer": true`, the client exchanges an ID-JAG Dex issued
+for this server for an access token of this server. See mcp-oauth's
+[docs/id-jag.md](https://github.com/giantswarm/mcp-oauth/blob/main/docs/id-jag.md).
 
 **See [docs/oauth.md](docs/oauth.md) for detailed OAuth setup and configuration.**
 
@@ -97,17 +120,13 @@ mcp-kubernetes serve \
 Enables access to multiple workload clusters through a management cluster using Cluster API (CAPI). The server discovers workload clusters dynamically and uses user impersonation for RBAC enforcement on each cluster.
 
 ```bash
-# Enable federation mode with OAuth
+# Enable federation mode with OAuth (OAUTH_* variables as above)
 mcp-kubernetes serve \
   --transport=streamable-http \
   --in-cluster \
   --enable-oauth \
   --downstream-oauth \
-  --enable-capi \
-  --oauth-base-url=https://mcp.example.com \
-  --dex-issuer-url=https://dex.example.com \
-  --dex-client-id=mcp-kubernetes \
-  --dex-client-secret=YOUR_DEX_SECRET
+  --enable-capi
 ```
 
 **Security model:**
@@ -213,12 +232,7 @@ The `sse` transport authenticates with the bearer token only.
 
 # Authentication
 --in-cluster                   # Use in-cluster authentication instead of kubeconfig
---enable-oauth                 # Enable OAuth 2.1 authentication (for HTTP transports)
---oauth-base-url string        # OAuth base URL (e.g., https://mcp.example.com)
---google-client-id string      # Google OAuth Client ID
---google-client-secret string  # Google OAuth Client Secret
---initial-access-token string    # OAuth initial access token for client registration
---allow-public-registration    # Allow unauthenticated OAuth client registration
+--enable-oauth                 # Enable OAuth 2.1 authentication (for HTTP transports); settings in OAUTH_* variables
 
 # Debugging
 --debug              # Enable debug logging

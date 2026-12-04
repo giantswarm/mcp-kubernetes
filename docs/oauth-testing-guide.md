@@ -71,7 +71,7 @@ staticClients:
   secret: test-secret
   redirectURIs:
   - 'http://localhost:8080/oauth/callback'   # For local testing (HTTP)
-  - 'https://localhost:8080/oauth/callback' # For local testing (HTTPS) - REQUIRED if using --oauth-base-url=https://localhost:8080
+  - 'https://localhost:8080/oauth/callback' # For local testing (HTTPS) - REQUIRED if using OAUTH_ISSUER=https://localhost:8080
   - 'https://<MCP_NGROK_URL>/oauth/callback' # If using ngrok for mcp-kubernetes too
 
 connectors:
@@ -106,10 +106,10 @@ echo "Encryption Key: $OAUTH_ENCRYPTION_KEY"
 
 ```bash
 # Set environment variables for Dex
-export DEX_ISSUER_URL="https://<NGROK_URL>/dex"
-export DEX_CLIENT_ID="mcp-kubernetes"
-export DEX_CLIENT_SECRET="test-secret"
-export DEX_CONNECTOR_ID="mock"  # Optional: bypasses connector selection
+export OAUTH_DEX_ISSUER_URL="https://<NGROK_URL>/dex"
+export OAUTH_DEX_CLIENT_ID="mcp-kubernetes"
+export OAUTH_DEX_CLIENT_SECRET="test-secret"
+export OAUTH_DEX_CONNECTOR_ID="mock"  # Optional: bypasses connector selection
 export OAUTH_INITIAL_ACCESS_TOKEN=$(openssl rand -hex 32)  # Generate a secure token
 export OAUTH_ENCRYPTION_KEY=$(openssl rand -base64 32)
 
@@ -119,32 +119,28 @@ echo "Save this token securely!"
 
 # Start the server with Dex provider (default)
 # NOTE: Use http:// for local testing (simpler) or https:// with TLS certificates
-./mcp-kubernetes serve \
+OAUTH_ISSUER=http://localhost:8080 ./mcp-kubernetes serve \
   --transport=streamable-http \
   --enable-oauth \
-  --oauth-base-url=http://localhost:8080 \
-  --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
   --debug
 
 # OR if you need HTTPS for local testing, generate self-signed certificates first:
 # openssl req -x509 -newkey rsa:4096 -keyout /tmp/mcp-key.pem -out /tmp/mcp-cert.pem -days 365 -nodes -subj "/CN=localhost"
 # Then use:
-# ./mcp-kubernetes serve \
+# OAUTH_ISSUER=https://localhost:8080 ./mcp-kubernetes serve \
 #   --transport=streamable-http \
 #   --enable-oauth \
-#   --oauth-base-url=https://localhost:8080 \
 #   --tls-cert-file=/tmp/mcp-cert.pem \
 #   --tls-key-file=/tmp/mcp-key.pem \
-#   --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
 #   --debug
 ```
 
 **⚠️ Important Notes:**
 
-- The `--initial-access-token` flag **must** be set when starting the server
+- `OAUTH_INITIAL_ACCESS_TOKEN` **must** be set when starting the server
 - The token in the `Authorization: Bearer` header must match this registration token
 - Without this flag, all client registration requests will be rejected
-- For testing only, you can use `--allow-public-registration=true` to skip token validation (NOT recommended)
+- For testing only, you can use `OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION=true` to skip token validation (NOT recommended)
 
 The server should start and log:
 
@@ -187,7 +183,7 @@ First, register a client that will use the OAuth flow:
 
 **⚠️ Common Issue**: If you get an error like `"Public client registration is not enabled"`, make sure:
 
-1. You started the server with `--initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN`
+1. You started the server with `OAUTH_INITIAL_ACCESS_TOKEN` set
 2. The `$OAUTH_INITIAL_ACCESS_TOKEN` variable is set and matches what you used to start the server
 3. You're using the correct token in the `Authorization: Bearer` header
 
@@ -265,7 +261,7 @@ echo "$AUTH_URL"
 
 1. Browser opens the URL
 2. User is redirected to Dex OIDC authentication page
-3. If `DEX_CONNECTOR_ID` is set, automatically uses that connector
+3. If `OAUTH_DEX_CONNECTOR_ID` is set, automatically uses that connector
 4. Otherwise, shows connector selection screen
 5. User authenticates (e.g., with mock connector: admin@example.com / password)
 6. Dex redirects back to: `http://localhost:3000/callback?code=AUTH_CODE&state=$STATE`
@@ -396,21 +392,21 @@ curl -X POST http://localhost:8080/oauth/revoke \
 msg="failed to parse authorization request" err="Unregistered redirect_uri (\"https://localhost:8080/oauth/callback\")."
 ```
 
-**Root Cause**: Dex doesn't have the redirect URI registered for the mcp-kubernetes client. The redirect URI is automatically constructed from your `--oauth-base-url` + `/oauth/callback`.
+**Root Cause**: Dex doesn't have the redirect URI registered for the mcp-kubernetes client. The redirect URI is automatically constructed from your `OAUTH_ISSUER` + `/oauth/callback`.
 
 **Solution**:
 
-1. **Check your `--oauth-base-url` flag**:
+1. **Check your `OAUTH_ISSUER`**:
    ```bash
    # If you're using HTTPS:
-   --oauth-base-url=https://localhost:8080
+   OAUTH_ISSUER=https://localhost:8080
 
    # Then Dex MUST have this redirect URI:
    redirectURIs:
    - 'https://localhost:8080/oauth/callback'
 
    # If you're using HTTP:
-   --oauth-base-url=http://localhost:8080
+   OAUTH_ISSUER=http://localhost:8080
 
    # Then Dex MUST have this redirect URI:
    redirectURIs:
@@ -425,7 +421,7 @@ msg="failed to parse authorization request" err="Unregistered redirect_uri (\"ht
      secret: test-secret
      redirectURIs:
      - 'http://localhost:8080/oauth/callback'   # For HTTP
-     - 'https://localhost:8080/oauth/callback'  # For HTTPS (if using --oauth-base-url=https://...)
+     - 'https://localhost:8080/oauth/callback'  # For HTTPS (if using OAUTH_ISSUER=https://...)
    ```
 
 3. **Restart Dex container** to pick up the new config:
@@ -441,7 +437,7 @@ msg="failed to parse authorization request" err="Unregistered redirect_uri (\"ht
 5. **Check mcp-kubernetes is using the correct Dex client ID**:
    ```bash
    # Your mcp-kubernetes should be started with:
-   --dex-client-id=mcp-kubernetes
+   OAUTH_DEX_CLIENT_ID=mcp-kubernetes
 
    # This must match the client ID in Dex config:
    staticClients:
@@ -458,8 +454,8 @@ msg="failed to parse authorization request" err="Unregistered redirect_uri (\"ht
    ```
 
 **Common Mistakes**:
-- ❌ Using `--oauth-base-url=https://localhost:8080` but Dex only has `http://localhost:8080/oauth/callback` registered
-- ❌ Using `--dex-client-id=something-else` but Dex config has `id: mcp-kubernetes`
+- ❌ Using `OAUTH_ISSUER=https://localhost:8080` but Dex only has `http://localhost:8080/oauth/callback` registered
+- ❌ Using `OAUTH_DEX_CLIENT_ID=something-else` but Dex config has `id: mcp-kubernetes`
 - ❌ Forgetting to restart Dex after updating the config file
 - ❌ Config file not mounted correctly in Docker container (check with `docker inspect dex-local`)
 - ❌ Redirect URI has trailing slash or different port than configured
@@ -479,7 +475,7 @@ An error occurred during a connection to localhost:8080. SSL received a record t
 Error code: SSL_ERROR_RX_RECORD_TOO_LONG
 ```
 
-**Root Cause**: You're using `--oauth-base-url=https://localhost:8080` but the server is running without TLS certificates (HTTP only). The browser tries to connect via HTTPS, but the server is only listening on HTTP.
+**Root Cause**: You're using `OAUTH_ISSUER=https://localhost:8080` but the server is running without TLS certificates (HTTP only). The browser tries to connect via HTTPS, but the server is only listening on HTTP.
 
 **Solution**:
 
@@ -487,13 +483,11 @@ You have two options:
 
 **Option A: Use HTTP for Local Testing (Simplest)**
 
-1. **Change `--oauth-base-url` to use HTTP**:
+1. **Change `OAUTH_ISSUER` to use HTTP**:
    ```bash
-   ./mcp-kubernetes serve \
+   OAUTH_ISSUER=http://localhost:8080 ./mcp-kubernetes serve \
      --transport=streamable-http \
      --enable-oauth \
-     --oauth-base-url=http://localhost:8080 \  # Changed to http://
-     --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
      --debug
    ```
 
@@ -506,7 +500,7 @@ You have two options:
 3. **Restart both services**:
    ```bash
    docker restart dex-local
-   # Restart mcp-kubernetes with the new --oauth-base-url
+   # Restart mcp-kubernetes with the new OAUTH_ISSUER
    ```
 
 **Option B: Enable HTTPS with Self-Signed Certificates**
@@ -522,13 +516,11 @@ You have two options:
 
 2. **Start server with TLS certificates**:
    ```bash
-   ./mcp-kubernetes serve \
+   OAUTH_ISSUER=https://localhost:8080 ./mcp-kubernetes serve \
      --transport=streamable-http \
      --enable-oauth \
-     --oauth-base-url=https://localhost:8080 \
      --tls-cert-file=/tmp/mcp-cert.pem \
      --tls-key-file=/tmp/mcp-key.pem \
-     --initial-access-token=$OAUTH_INITIAL_ACCESS_TOKEN \
      --debug
    ```
 
@@ -544,8 +536,8 @@ You have two options:
    ```
 
 **Common Mistakes**:
-- ❌ Using `--oauth-base-url=https://localhost:8080` without `--tls-cert-file` and `--tls-key-file`
-- ❌ Forgetting to restart the server after changing `--oauth-base-url`
+- ❌ Using `OAUTH_ISSUER=https://localhost:8080` without `--tls-cert-file` and `--tls-key-file`
+- ❌ Forgetting to restart the server after changing `OAUTH_ISSUER`
 - ❌ Not updating Dex redirect URIs to match the scheme (http vs https)
 - ❌ Browser caching old redirect URLs (clear browser cache or use incognito mode)
 
