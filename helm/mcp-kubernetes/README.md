@@ -222,7 +222,7 @@ listed caller is no longer admitted.
 | mcpKubernetes.oauth.cimd.restrictClientMetadata | bool | `false` | Accept only pre-registered CIMD client IDs. Unlisted CIMD client IDs are refused without DNS resolution or fetching. Clients registered through other mechanisms are unaffected. Requires at least one pre-registered document. |
 | mcpKubernetes.oauth.trustedAudiences | list | `[]` |  |
 | mcpKubernetes.oauth.trustedIssuers | list | `[]` |  |
-| mcpKubernetes.oauth.sso.allowPrivateIPs | bool | `false` |  |
+| mcpKubernetes.oauth.sso.allowPrivateIPs | bool | `false` | Dex resolves to a private address (RFC 1918, RFC 4193, RFC 6598). Lets Dex's key set be fetched there, for forwarded ID tokens and for ID-JAGs (dex.idJAG): the Dex issuer's host and the host of dex.idJAG.jwksURI only (OAUTH_ALLOW_PRIVATE_IP_JWKS_HOSTS and the ID-JAG issuer's allowPrivateIPJWKSHosts); every other host keeps the SSRF guard, and loopback and link-local addresses stay refused. Without a Dex issuer it lifts the guard for every key set, as before. |
 | mcpKubernetes.instrumentation.enabled | bool | `true` |  |
 | mcpKubernetes.instrumentation.metricsExporter | string | `"prometheus"` |  |
 | mcpKubernetes.instrumentation.tracingExporter | string | `"none"` |  |
