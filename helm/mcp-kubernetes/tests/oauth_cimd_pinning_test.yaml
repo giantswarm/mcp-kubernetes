@@ -12,12 +12,14 @@ tests:
   - it: renders neither setting by default
     asserts:
       - notContains:
-          path: spec.template.spec.containers[0].args
-          content: --cimd-restrict-client-metadata=true
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_RESTRICT_CLIENT_METADATA
+            value: "true"
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: CIMD_PRE_REGISTERED_CLIENT_METADATA
+            name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
           any: true
 
   - it: renders the pinned documents as JSON and the restrict flag
@@ -30,12 +32,14 @@ tests:
             - https://muster.example.com/oauth/callback
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --cimd-restrict-client-metadata=true
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_RESTRICT_CLIENT_METADATA
+            value: "true"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: CIMD_PRE_REGISTERED_CLIENT_METADATA
+            name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
             value: '[{"client_id":"https://muster.example.com/.well-known/oauth-client.json","client_name":"muster","redirect_uris":["https://muster.example.com/oauth/callback"]}]'
 
   - it: keeps rendering the deprecated private-address settings

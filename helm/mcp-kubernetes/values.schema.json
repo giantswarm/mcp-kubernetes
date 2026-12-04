@@ -725,6 +725,14 @@
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
+                        "accessTokenFormat": {
+                            "type": "string",
+                            "description": "Format of the access tokens this server issues: \"opaque\" or \"jwt\". ID-JAG redemption (dex.idJAG.enabled) requires \"jwt\". The signing key is derived from the encryption key (encryptionKey), or generated at startup with in-memory storage and no encryption key.",
+                            "enum": [
+                                "opaque",
+                                "jwt"
+                            ]
+                        },
                         "allowInsecureAuthWithoutState": {
                             "type": "boolean",
                             "deprecated": true
@@ -850,6 +858,20 @@
                                 "connectorID": {
                                     "type": "string"
                                 },
+                                "idJAG": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                        "enabled": {
+                                            "type": "boolean",
+                                            "description": "Trust Dex as the IdP Authorization Server of ID-JAGs. Requires accessTokenFormat: jwt and a client in preRegisteredClients whose grant_types include urn:ietf:params:oauth:grant-type:jwt-bearer."
+                                        },
+                                        "jwksURI": {
+                                            "type": "string",
+                                            "description": "JWKS endpoint of Dex. Empty uses <dex.issuerURL>/keys."
+                                        }
+                                    }
+                                },
                                 "issuerURL": {
                                     "type": "string"
                                 },
@@ -903,6 +925,103 @@
                         },
                         "maxClientsPerIP": {
                             "type": "integer"
+                        },
+                        "preRegisteredClients": {
+                            "type": "array",
+                            "description": "Confidential clients registered out of band, each the RFC 7591 metadata of a private_key_jwt client with its public keys inline: client_id (not a URL), grant_types, token_endpoint_auth_method: private_key_jwt, token_endpoint_auth_signing_alg and jwks. An ID-JAG client lists urn:ietf:params:oauth:grant-type:jwt-bearer in grant_types. Changes need a restart.",
+                            "items": {
+                                "type": "object",
+                                "required": [
+                                    "client_id",
+                                    "grant_types",
+                                    "token_endpoint_auth_method",
+                                    "token_endpoint_auth_signing_alg",
+                                    "jwks"
+                                ],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "client_id": {
+                                        "type": "string"
+                                    },
+                                    "client_name": {
+                                        "type": "string"
+                                    },
+                                    "grant_types": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "minItems": 1
+                                    },
+                                    "jwks": {
+                                        "type": "object",
+                                        "required": [
+                                            "keys"
+                                        ],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "keys": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "required": [
+                                                        "kty"
+                                                    ],
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                        "alg": {
+                                                            "type": "string"
+                                                        },
+                                                        "crv": {
+                                                            "type": "string"
+                                                        },
+                                                        "e": {
+                                                            "type": "string"
+                                                        },
+                                                        "kid": {
+                                                            "type": "string"
+                                                        },
+                                                        "kty": {
+                                                            "type": "string"
+                                                        },
+                                                        "n": {
+                                                            "type": "string"
+                                                        },
+                                                        "use": {
+                                                            "type": "string"
+                                                        },
+                                                        "x": {
+                                                            "type": "string"
+                                                        },
+                                                        "y": {
+                                                            "type": "string"
+                                                        }
+                                                    }
+                                                },
+                                                "minItems": 1
+                                            }
+                                        }
+                                    },
+                                    "redirect_uris": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "scope": {
+                                        "type": "string"
+                                    },
+                                    "token_endpoint_auth_method": {
+                                        "type": "string",
+                                        "enum": [
+                                            "private_key_jwt"
+                                        ]
+                                    },
+                                    "token_endpoint_auth_signing_alg": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
                         },
                         "provider": {
                             "type": "string"

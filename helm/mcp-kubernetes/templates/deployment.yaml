@@ -72,14 +72,6 @@ spec:
             {{- end }}
             {{- if .Values.mcpKubernetes.oauth.enabled }}
             - --enable-oauth=true
-            - --oauth-base-url={{ required "mcpKubernetes.oauth.baseURL (or global.domain, from which https://<fullname>.<domain> is derived) is required when OAuth is enabled" (include "mcp-kubernetes.oauth.baseURL" .) }}
-            - --oauth-provider={{ .Values.mcpKubernetes.oauth.provider | default "dex" }}
-            {{- if .Values.mcpKubernetes.oauth.allowPublicRegistration }}
-            - --allow-public-registration=true
-            {{- else }}
-            - --allow-public-registration=false
-            {{- end }}
-            - --max-clients-per-ip={{ .Values.mcpKubernetes.oauth.maxClientsPerIP }}
             {{- if .Values.mcpKubernetes.oauth.disableStreaming }}
             - --disable-streaming=true
             {{- end }}
@@ -90,9 +82,6 @@ spec:
             {{- with .Values.mcpKubernetes.oauth.redirectURISecurity }}
             {{- if .allowPrivateIPRedirectURIs }}
             - --allow-private-ip-redirect-uris=true
-            {{- end }}
-            {{- with .privateIPHosts }}
-            - --private-ip-redirect-uri-hosts={{ join "," . }}
             {{- end }}
             {{- if .allowLinkLocalRedirectURIs }}
             - --allow-link-local-redirect-uris=true
@@ -107,26 +96,12 @@ spec:
             - --disable-authorization-time-validation=true
             {{- end }}
             {{- end }}
-            {{- /* Trusted Scheme Registration for Cursor/VSCode */ -}}
-            {{- if .Values.mcpKubernetes.oauth.trustedPublicRegistrationSchemes }}
-            - --trusted-public-registration-schemes={{ .Values.mcpKubernetes.oauth.trustedPublicRegistrationSchemes | join "," }}
-            {{- end }}
             {{- if .Values.mcpKubernetes.oauth.disableStrictSchemeMatching }}
             - --disable-strict-scheme-matching=true
-            {{- end }}
-            {{- /* CIMD (Client ID Metadata Documents) per MCP 2025-11-25 */ -}}
-            {{- if hasKey .Values.mcpKubernetes.oauth "enableCIMD" }}
-            - --enable-cimd={{ .Values.mcpKubernetes.oauth.enableCIMD }}
             {{- end }}
             {{- /* CIMD private IP allowlist for internal deployments */ -}}
             {{- if and .Values.mcpKubernetes.oauth.cimd .Values.mcpKubernetes.oauth.cimd.allowPrivateIPs }}
             - --cimd-allow-private-ips=true
-            {{- end }}
-            {{- with .Values.mcpKubernetes.oauth.cimd.privateIPHosts }}
-            - --cimd-private-ip-hosts={{ join "," . }}
-            {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.cimd.restrictClientMetadata }}
-            - --cimd-restrict-client-metadata=true
             {{- end }}
             {{- end }}
             {{- if and .Values.mcpKubernetes.instrumentation.enabled .Values.mcpKubernetes.metrics.enabled }}
@@ -189,39 +164,86 @@ spec:
                   key: auth-token
             {{- end }}
             {{- if .Values.mcpKubernetes.oauth.enabled }}
-            {{- if eq (.Values.mcpKubernetes.oauth.provider | default "dex") "google" }}
-            - name: GOOGLE_CLIENT_ID
+            {{- $oauth := .Values.mcpKubernetes.oauth }}
+            - name: OAUTH_ISSUER
+              value: {{ required "mcpKubernetes.oauth.baseURL (or global.domain, from which https://<fullname>.<domain> is derived) is required when OAuth is enabled" (include "mcp-kubernetes.oauth.baseURL" .) | quote }}
+            - name: OAUTH_PROVIDER
+              value: {{ $oauth.provider | default "dex" | quote }}
+            - name: OAUTH_ALLOW_PUBLIC_CLIENT_REGISTRATION
+              value: {{ $oauth.allowPublicRegistration | default false | quote }}
+            - name: OAUTH_MAX_CLIENTS_PER_IP
+              value: {{ $oauth.maxClientsPerIP | quote }}
+            {{- with $oauth.redirectURISecurity.privateIPHosts }}
+            - name: OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $oauth.trustedPublicRegistrationSchemes }}
+            - name: OAUTH_TRUSTED_REDIRECT_SCHEMES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS
+              value: {{ ternary "true" "false" (ne $oauth.enableCIMD false) | quote }}
+            {{- with $oauth.cimd.privateIPHosts }}
+            - name: OAUTH_ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if $oauth.cimd.restrictClientMetadata }}
+            - name: OAUTH_RESTRICT_CLIENT_METADATA
+              value: "true"
+            {{- end }}
+            {{- if eq ($oauth.accessTokenFormat | default "opaque") "jwt" }}
+            - name: OAUTH_ACCESS_TOKEN_FORMAT
+              value: "jwt"
+            {{- end }}
+            {{- with $oauth.preRegisteredClients }}
+            - name: OAUTH_PRE_REGISTERED_CLIENTS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- if eq ($oauth.provider | default "dex") "google" }}
+            - name: OAUTH_GOOGLE_CLIENT_ID
               valueFrom:
                 secretKeyRef:
                   name: {{ include "mcp-kubernetes.oauth.secretName" . }}
                   key: google-client-id
-            - name: GOOGLE_CLIENT_SECRET
+            - name: OAUTH_GOOGLE_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "mcp-kubernetes.oauth.secretName" . }}
                   key: google-client-secret
-            {{- else if eq (.Values.mcpKubernetes.oauth.provider | default "dex") "dex" }}
-            - name: DEX_ISSUER_URL
+            {{- else if eq ($oauth.provider | default "dex") "dex" }}
+            - name: OAUTH_DEX_ISSUER_URL
               value: {{ required "mcpKubernetes.oauth.dex.issuerURL (or global.identity.issuerUrl) is required when Dex provider is used" (include "mcp-kubernetes.oauth.dexIssuerURL" .) | quote }}
-            - name: DEX_CLIENT_ID
+            - name: OAUTH_DEX_CLIENT_ID
               value: {{ required "mcpKubernetes.oauth.dex.clientID (or global.identity.clientId) is required when Dex provider is used" (include "mcp-kubernetes.oauth.dexClientID" .) | quote }}
-            - name: DEX_CLIENT_SECRET
+            - name: OAUTH_DEX_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "mcp-kubernetes.oauth.secretName" . }}
                   key: dex-client-secret
-            {{- if .Values.mcpKubernetes.oauth.dex.connectorID }}
-            - name: DEX_CONNECTOR_ID
-              value: {{ .Values.mcpKubernetes.oauth.dex.connectorID | quote }}
+            {{- if $oauth.dex.connectorID }}
+            - name: OAUTH_DEX_CONNECTOR_ID
+              value: {{ $oauth.dex.connectorID | quote }}
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.dex.kubernetesAuthenticatorClientID }}
-            - name: DEX_K8S_AUTHENTICATOR_CLIENT_ID
-              value: {{ .Values.mcpKubernetes.oauth.dex.kubernetesAuthenticatorClientID | quote }}
+            {{- if $oauth.dex.kubernetesAuthenticatorClientID }}
+            - name: OAUTH_DEX_AUDIENCES
+              value: {{ $oauth.dex.kubernetesAuthenticatorClientID | quote }}
             {{- end }}
             {{- if include "mcp-kubernetes.oauth.caSecretName" . }}
-            - name: DEX_CA_FILE
+            - name: OAUTH_DEX_CA_FILE
               value: "/etc/ssl/certs/dex-ca/{{ include "mcp-kubernetes.oauth.caSecretKey" . }}"
             {{- end }}
+            {{- end }}
+            {{- if $oauth.dex.idJAG.enabled }}
+            {{- if ne ($oauth.accessTokenFormat | default "opaque") "jwt" }}
+            {{- fail "mcpKubernetes.oauth.dex.idJAG.enabled requires mcpKubernetes.oauth.accessTokenFormat: jwt" }}
+            {{- end }}
+            {{- $dexIssuer := required "mcpKubernetes.oauth.dex.issuerURL (or global.identity.issuerUrl) is required with mcpKubernetes.oauth.dex.idJAG.enabled" (include "mcp-kubernetes.oauth.dexIssuerURL" .) }}
+            {{- $idJAGIssuer := dict "issuer" $dexIssuer "jwksURI" ($oauth.dex.idJAG.jwksURI | default (printf "%s/keys" (trimSuffix "/" $dexIssuer))) "audiences" (list (include "mcp-kubernetes.oauth.baseURL" .)) "idPAuthorizationServer" true }}
+            {{- if include "mcp-kubernetes.oauth.caSecretName" . }}
+            {{- $_ := set $idJAGIssuer "caFile" (printf "/etc/ssl/certs/dex-ca/%s" (include "mcp-kubernetes.oauth.caSecretKey" .)) }}
+            {{- end }}
+            - name: OAUTH_TRUSTED_ISSUERS
+              value: {{ list $idJAGIssuer | toJson | quote }}
             {{- end }}
             {{- /* Only reference the initial access token if explicitly configured.
                    DCR behavior matrix:
@@ -232,14 +254,14 @@ spec:
                    Note: existingSecret may be used for other credentials (dex-client-secret,
                    oauth-encryption-key) without requiring a registration-token key.
                    CIMD is the preferred client authentication method over DCR. */}}
-            {{- if or .Values.mcpKubernetes.oauth.initialAccessToken .Values.mcpKubernetes.oauth.registrationAccessToken }}
+            {{- if or $oauth.initialAccessToken $oauth.registrationAccessToken }}
             - name: OAUTH_INITIAL_ACCESS_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "mcp-kubernetes.oauth.secretName" . }}
                   key: registration-token
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.encryptionKey }}
+            {{- if $oauth.encryptionKey }}
             - name: OAUTH_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -251,49 +273,49 @@ spec:
             - name: OAUTH_TRUSTED_AUDIENCES
               value: {{ include "mcp-kubernetes.oauth.trustedAudiences" . | quote }}
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.trustedIssuers }}
-            {{- fail "mcpKubernetes.oauth.trustedIssuers was removed: mcp-kubernetes no longer accepts tokens from external issuers. Forward Dex-issued tokens through mcpKubernetes.oauth.trustedAudiences and remove trustedIssuers from your values." }}
+            {{- if $oauth.trustedIssuers }}
+            {{- fail "mcpKubernetes.oauth.trustedIssuers was removed: mcp-kubernetes no longer accepts tokens from external issuers. Forward Dex-issued tokens through mcpKubernetes.oauth.trustedAudiences, or set mcpKubernetes.oauth.dex.idJAG.enabled for ID-JAG redemption, and remove trustedIssuers from your values." }}
             {{- end }}
             {{- /* SSO Security (mcp-oauth v0.2.40+) */ -}}
-            {{- if and .Values.mcpKubernetes.oauth.sso .Values.mcpKubernetes.oauth.sso.allowPrivateIPs }}
+            {{- if and $oauth.sso $oauth.sso.allowPrivateIPs }}
             - name: SSO_ALLOW_PRIVATE_IPS
               value: "true"
             {{- end }}
-            {{- with .Values.mcpKubernetes.oauth.cimd.preRegisteredClientMetadata }}
-            - name: CIMD_PRE_REGISTERED_CLIENT_METADATA
+            {{- with $oauth.cimd.preRegisteredClientMetadata }}
+            - name: OAUTH_PRE_REGISTERED_CLIENT_ID_METADATA_DOCUMENTS
               value: {{ toJson . | quote }}
             {{- end }}
             # Valkey storage configuration
-            {{- if eq .Values.mcpKubernetes.oauth.storage.type "valkey" }}
-            {{- if not .Values.mcpKubernetes.oauth.encryptionKey }}
+            {{- if eq $oauth.storage.type "valkey" }}
+            {{- if not $oauth.encryptionKey }}
             {{- fail "mcpKubernetes.oauth.encryptionKey must be true with Valkey storage: the server refuses to store tokens unencrypted in Valkey (the key comes from oauth-encryption-key in the OAuth Secret)" }}
             {{- end }}
-            - name: OAUTH_STORAGE_TYPE
+            - name: OAUTH_STORAGE_BACKEND
               value: "valkey"
-            - name: VALKEY_URL
-              value: {{ required "mcpKubernetes.oauth.storage.valkey.url is required when using Valkey storage" .Values.mcpKubernetes.oauth.storage.valkey.url | quote }}
-            {{- if .Values.mcpKubernetes.oauth.storage.valkey.tls.enabled }}
-            - name: VALKEY_TLS_ENABLED
+            - name: OAUTH_VALKEY_ADDR
+              value: {{ required "mcpKubernetes.oauth.storage.valkey.url is required when using Valkey storage" $oauth.storage.valkey.url | quote }}
+            {{- if $oauth.storage.valkey.tls.enabled }}
+            - name: OAUTH_VALKEY_TLS
               value: "true"
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.storage.valkey.keyPrefix }}
-            - name: VALKEY_KEY_PREFIX
-              value: {{ .Values.mcpKubernetes.oauth.storage.valkey.keyPrefix | quote }}
+            {{- if $oauth.storage.valkey.keyPrefix }}
+            - name: OAUTH_VALKEY_KEY_PREFIX
+              value: {{ $oauth.storage.valkey.keyPrefix | quote }}
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.storage.valkey.username }}
-            - name: VALKEY_USERNAME
-              value: {{ .Values.mcpKubernetes.oauth.storage.valkey.username | quote }}
+            {{- if $oauth.storage.valkey.username }}
+            - name: OAUTH_VALKEY_USERNAME
+              value: {{ $oauth.storage.valkey.username | quote }}
             {{- end }}
-            {{- if .Values.mcpKubernetes.oauth.storage.valkey.db }}
-            - name: VALKEY_DB
-              value: {{ .Values.mcpKubernetes.oauth.storage.valkey.db | quote }}
+            {{- if $oauth.storage.valkey.db }}
+            - name: OAUTH_VALKEY_DB
+              value: {{ $oauth.storage.valkey.db | quote }}
             {{- end }}
-            {{- if or .Values.mcpKubernetes.oauth.storage.valkey.existingSecret (include "mcp-kubernetes.oauth.existingSecret" .) .Values.mcpKubernetes.oauth.storage.valkey.password }}
-            - name: VALKEY_PASSWORD
+            {{- if or $oauth.storage.valkey.existingSecret (include "mcp-kubernetes.oauth.existingSecret" .) $oauth.storage.valkey.password }}
+            - name: OAUTH_VALKEY_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.mcpKubernetes.oauth.storage.valkey.existingSecret | default (include "mcp-kubernetes.oauth.secretName" .) }}
-                  key: {{ .Values.mcpKubernetes.oauth.storage.valkey.secretKeyPassword | default "valkey-password" }}
+                  name: {{ $oauth.storage.valkey.existingSecret | default (include "mcp-kubernetes.oauth.secretName" .) }}
+                  key: {{ $oauth.storage.valkey.secretKeyPassword | default "valkey-password" }}
                   optional: true
             {{- end }}
             {{- end }}

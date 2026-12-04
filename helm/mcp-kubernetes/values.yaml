@@ -390,6 +390,18 @@ mcpKubernetes:
         name: ""
         # Key in the secret containing the CA certificate (default: ca.crt)
         key: "ca.crt"
+      # Identity Assertion JWT Authorization Grants (ID-JAG,
+      # draft-ietf-oauth-identity-assertion-authz-grant): a pre-registered
+      # client exchanges an ID-JAG Dex issued for this server for an access
+      # token of this server, without a sign-in of its own (the MCP
+      # Enterprise-Managed Authorization extension).
+      idJAG:
+        # -- Trust Dex as the IdP Authorization Server of ID-JAGs. Requires
+        # accessTokenFormat: jwt and a client in preRegisteredClients whose
+        # grant_types include urn:ietf:params:oauth:grant-type:jwt-bearer.
+        enabled: false
+        # -- JWKS endpoint of Dex. Empty uses <dex.issuerURL>/keys.
+        jwksURI: ""
     # -- RFC 7591 initial access token authorizing client registration.
     # Required if allowPublicRegistration is false
     # Should be set via existingSecret for security
@@ -407,6 +419,18 @@ mcpKubernetes:
     # private addresses at startup; HTTPS and TLS verification (dex.caSecret)
     # still apply. Remove it from your values.
     allowPrivateURLs: false
+    # -- Format of the access tokens this server issues: "opaque" or "jwt".
+    # ID-JAG redemption (dex.idJAG.enabled) requires "jwt". The signing key is
+    # derived from the encryption key (encryptionKey), or generated at
+    # startup with in-memory storage and no encryption key.
+    accessTokenFormat: "opaque"  # @schema enum: [opaque, jwt]
+    # -- Confidential clients registered out of band, each the RFC 7591
+    # metadata of a private_key_jwt client with its public keys inline:
+    # client_id (not a URL), grant_types, token_endpoint_auth_method:
+    # private_key_jwt, token_endpoint_auth_signing_alg and jwks. An ID-JAG
+    # client lists urn:ietf:params:oauth:grant-type:jwt-bearer in grant_types.
+    # Changes need a restart.
+    preRegisteredClients: []  # @schema item: object; itemRequired: [client_id, grant_types, token_endpoint_auth_method, token_endpoint_auth_signing_alg, jwks]; itemProperties: {"client_id": {"type": "string"}, "client_name": {"type": "string"}, "grant_types": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "redirect_uris": {"type": "array", "items": {"type": "string"}}, "scope": {"type": "string"}, "token_endpoint_auth_method": {"type": "string", "enum": ["private_key_jwt"]}, "token_endpoint_auth_signing_alg": {"type": "string"}, "jwks": {"type": "object", "required": ["keys"], "properties": {"keys": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["kty"], "properties": {"kty": {"type": "string"}, "crv": {"type": "string"}, "x": {"type": "string"}, "y": {"type": "string"}, "n": {"type": "string"}, "e": {"type": "string"}, "kid": {"type": "string"}, "alg": {"type": "string"}, "use": {"type": "string"}}}}}}}; itemAdditionalProperties: false
     # Maximum number of OAuth clients that can be registered per IP address
     # Prevents DoS attacks via mass client registration
     maxClientsPerIP: 10
@@ -644,7 +668,8 @@ mcpKubernetes:
     trustedAudiences: []
 
     # Removed: mcp-kubernetes no longer accepts tokens from external issuers;
-    # forward Dex-issued tokens through trustedAudiences instead. Only an empty
+    # forward Dex-issued tokens through trustedAudiences, or enable
+    # dex.idJAG for ID-JAG redemption, instead. Only an empty
     # list is accepted, so values that still set `trustedIssuers: []` render; a
     # non-empty list fails the render.
     trustedIssuers: []

@@ -26,7 +26,7 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
           any: true
       - notContains:
           path: spec.template.spec.containers[0].env
@@ -54,7 +54,7 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
           any: true
       - notContains:
           path: spec.template.spec.volumes
@@ -78,28 +78,32 @@ tests:
           path: spec.template.spec.containers[0].args
           content: --enable-oauth=true
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --oauth-base-url=https://mcp-kubernetes.example.test
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ISSUER
+            value: "https://mcp-kubernetes.example.test"
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --oauth-provider=dex
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_PROVIDER
+            value: "dex"
       - contains:
           path: spec.template.spec.containers[0].args
           content: --downstream-oauth
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
             value: https://dex.example.test/dex
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_ID
+            name: OAUTH_DEX_CLIENT_ID
             value: agent-platform
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_SECRET
+            name: OAUTH_DEX_CLIENT_SECRET
             valueFrom:
               secretKeyRef:
                 name: agent-platform-idp
@@ -107,7 +111,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CA_FILE
+            name: OAUTH_DEX_CA_FILE
             value: /etc/ssl/certs/dex-ca/ca.crt
       - contains:
           path: spec.template.spec.containers[0].env
@@ -172,7 +176,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CA_FILE
+            name: OAUTH_DEX_CA_FILE
             value: /etc/ssl/certs/dex-ca/root.pem
       - contains:
           path: spec.template.spec.volumes
@@ -205,22 +209,24 @@ tests:
       global.identity.ca.key: root.pem
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --oauth-base-url=https://mcp-k8s.local.test
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ISSUER
+            value: "https://mcp-k8s.local.test"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
             value: https://other
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_ID
+            name: OAUTH_DEX_CLIENT_ID
             value: mcp-kubernetes
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_SECRET
+            name: OAUTH_DEX_CLIENT_SECRET
             valueFrom:
               secretKeyRef:
                 name: mcp-k8s-oauth-credentials
@@ -228,7 +234,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CA_FILE
+            name: OAUTH_DEX_CA_FILE
             value: /etc/ssl/certs/dex-ca/tls.crt
       - contains:
           path: spec.template.spec.containers[0].env
@@ -258,17 +264,19 @@ tests:
       global.identity.existingSecret: agent-platform-idp
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --oauth-base-url=https://mcp-kubernetes.example.test
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ISSUER
+            value: "https://mcp-kubernetes.example.test"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
             value: https://dex.example.test/dex
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_ID
+            name: OAUTH_DEX_CLIENT_ID
             value: mcp-kubernetes
       - contains:
           path: spec.template.spec.containers[0].env
@@ -293,7 +301,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GOOGLE_CLIENT_ID
+            name: OAUTH_GOOGLE_CLIENT_ID
             valueFrom:
               secretKeyRef:
                 name: agent-platform-idp
@@ -306,7 +314,7 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_ISSUER_URL
+            name: OAUTH_DEX_ISSUER_URL
           any: true
 
   - it: should still create the chart-managed Secret when neither existingSecret is set
@@ -338,7 +346,7 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DEX_CLIENT_SECRET
+            name: OAUTH_DEX_CLIENT_SECRET
             valueFrom:
               secretKeyRef:
                 name: mcp-kubernetes-oauth

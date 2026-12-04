@@ -14,11 +14,15 @@ tests:
   - it: renders exact exceptions without broad private IP bypasses
     asserts:
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --cimd-private-ip-hosts=metadata.internal
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_CLIENT_METADATA_HOSTS
+            value: "metadata.internal"
       - contains:
-          path: spec.template.spec.containers[0].args
-          content: --private-ip-redirect-uri-hosts=callback.internal
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OAUTH_ALLOW_PRIVATE_IP_REDIRECT_URI_HOSTS
+            value: "callback.internal"
       - notContains:
           path: spec.template.spec.containers[0].args
           content: --cimd-allow-private-ips=true
