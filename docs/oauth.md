@@ -342,8 +342,8 @@ The other OAuth flags and their environment variables (`--oauth-base-url`,
 `--dex-*` and `DEX_*`, `--google-*` and `GOOGLE_*`, `--valkey-*` and `VALKEY_*`,
 `--initial-access-token`, `--registration-token` and `REGISTRATION_TOKEN`,
 `--enable-cimd` and `ENABLE_CIMD`, `CIMD_PRE_REGISTERED_CLIENT_METADATA`, ...)
-are deprecated aliases of the `OAUTH_*` variables: they log a warning and will be
-removed in the next release. A set `OAUTH_*` variable wins over its alias.
+are deprecated aliases of the `OAUTH_*` variables: they log a warning and are
+removed in a later release, once every installation sets the `OAUTH_*` variables. A set `OAUTH_*` variable wins over its alias.
 
 ### Secret Management (CRITICAL for Production)
 

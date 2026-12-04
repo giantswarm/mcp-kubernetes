@@ -97,7 +97,8 @@ mcp-kubernetes defaults `OAUTH_PROVIDER` to `dex` and
 The OAuth flags (`--oauth-base-url`, `--dex-*`, `--google-*`, `--valkey-*`,
 `--initial-access-token`, ...) and their environment variables (`DEX_ISSUER_URL`,
 `VALKEY_URL`, `ENABLE_CIMD`, ...) are deprecated aliases of the `OAUTH_*`
-variables, log a warning, and will be removed in the next release. An `OAUTH_*`
+variables and log a warning. They are removed in a later release, once every
+installation sets the `OAUTH_*` variables. An `OAUTH_*`
 variable that is set wins over its deprecated alias. These flags keep working
 because `oauthconfig` has no variable for them: `--allow-private-ip-redirect-uris`
 (deprecated), `--allow-link-local-redirect-uris`, `--disable-dns-validation`,

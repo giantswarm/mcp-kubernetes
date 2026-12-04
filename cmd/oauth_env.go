@@ -167,7 +167,7 @@ func loadOAuthSettings(f *oauthFlags, changed func(string) bool, log *slog.Logge
 		case option.Env != "":
 			source += " (" + option.Env + ")"
 		}
-		log.Warn(source+" is deprecated and will be removed in the next release: set "+option.Replacement,
+		log.Warn(source+" is deprecated: set "+option.Replacement,
 			"replacement", option.Replacement)
 	}
 	for name, v := range set {
