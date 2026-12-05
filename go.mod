@@ -7,11 +7,11 @@ toolchain go1.27.4
 require (
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/mcp-oauth v1.27.0
-	github.com/giantswarm/mcp-toolkit v0.17.1
+	github.com/giantswarm/mcp-toolkit v0.18.0
 	github.com/giantswarm/mcp-toolkit/telemetry v0.1.1
 	github.com/giantswarm/selfupdate-cosign v0.3.30
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/mark3labs/mcp-go v1.7.0
+	github.com/mark3labs/mcp-go v1.7.1-0.20261203111255-655425f9a438
 	github.com/mark3labs/mcp-go/otel v0.54.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/spf13/cobra v1.10.2
