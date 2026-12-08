@@ -721,6 +721,9 @@
                         }
                     }
                 },
+                "nonDestructive": {
+                    "type": "boolean"
+                },
                 "oauth": {
                     "type": "object",
                     "additionalProperties": false,

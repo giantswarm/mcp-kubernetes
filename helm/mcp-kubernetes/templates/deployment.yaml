@@ -59,6 +59,9 @@ spec:
             - serve
             - --transport=streamable-http
             - --debug={{ .Values.mcpKubernetes.debug | default false }}
+            {{- if not .Values.mcpKubernetes.nonDestructive }}
+            - --non-destructive=false
+            {{- end }}
             {{- with .Values.mcpKubernetes.kubernetes.discoveryCache }}
             {{- if not .enabled }}
             - --discovery-cache-enabled=false
