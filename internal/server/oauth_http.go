@@ -69,7 +69,7 @@ type OAuthConfig struct {
 	ServiceVersion string
 
 	// Settings is mcp-oauth's configuration, read from the OAUTH_* variables
-	// by oauthconfig.SettingsFromEnv.
+	// by mcp-oauth's oauthconfig.
 	Settings oauthconfig.Settings
 
 	// DisableStreaming disables streaming for streamable-http transport

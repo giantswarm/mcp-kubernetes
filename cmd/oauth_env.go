@@ -63,9 +63,9 @@ type deprecatedOAuthOption struct {
 	Replacement string
 }
 
-// oauthEnvironment returns the OAUTH_* variables to set before
-// oauthconfig.SettingsFromEnv reads them: each deprecated option's value under
-// its replacement, then mcp-kubernetes's defaults. A replacement the
+// oauthEnvironment returns the OAUTH_* values that oauthconfig.SettingsFromLookup
+// reads over the environment: each deprecated option's value under its
+// replacement, then mcp-kubernetes's defaults. A replacement the
 // environment already sets wins. A flag counts when changed on the command
 // line, its environment variable when set. The second result lists the
 // deprecated options in use.
@@ -155,8 +155,9 @@ func oauthEnvironment(f *oauthFlags, changed func(string) bool, lookup func(stri
 }
 
 // loadOAuthSettings reads mcp-oauth's settings from the OAUTH_* variables,
-// after setting those that deprecated options and mcp-kubernetes's defaults
-// supply, and applies the settings that have no OAUTH_* variable.
+// with the values that deprecated options and mcp-kubernetes's defaults
+// supply laid over the environment, and applies the settings that have no
+// OAUTH_* variable.
 func loadOAuthSettings(f *oauthFlags, changed func(string) bool, log *slog.Logger) (oauthconfig.Settings, error) {
 	set, deprecated := oauthEnvironment(f, changed, os.LookupEnv)
 	for _, option := range deprecated {
@@ -170,12 +171,13 @@ func loadOAuthSettings(f *oauthFlags, changed func(string) bool, log *slog.Logge
 		log.Warn(source+" is deprecated: set "+option.Replacement,
 			"replacement", option.Replacement)
 	}
-	for name, v := range set {
-		if err := os.Setenv(name, v); err != nil {
-			return oauthconfig.Settings{}, err
+	lookup := func(name string) (string, bool) {
+		if value, ok := set[name]; ok {
+			return value, true
 		}
+		return os.LookupEnv(name)
 	}
-	settings, err := oauthconfig.SettingsFromEnv()
+	settings, err := oauthconfig.SettingsFromLookup("OAUTH_", lookup)
 	if err != nil {
 		return oauthconfig.Settings{}, err
 	}
