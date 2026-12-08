@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// oauthVariables are the variables loadOAuthSettings reads or sets.
+// oauthVariables are the variables loadOAuthSettings reads.
 var oauthVariables = []string{
 	"OAUTH_ISSUER", "OAUTH_PROVIDER", "OAUTH_GOOGLE_CLIENT_ID", "OAUTH_GOOGLE_CLIENT_SECRET", "OAUTH_GOOGLE_REDIRECT_URL",
 	"OAUTH_DEX_ISSUER_URL", "OAUTH_DEX_CLIENT_ID", "OAUTH_DEX_CLIENT_SECRET", "OAUTH_DEX_CONNECTOR_ID", "OAUTH_DEX_CA_FILE",
@@ -37,7 +37,7 @@ var oauthVariables = []string{
 }
 
 // isolateOAuthEnvironment sets env over an empty OAuth environment, which
-// the test restores afterwards, also for the variables loadOAuthSettings sets.
+// the test restores afterwards.
 func isolateOAuthEnvironment(t *testing.T, env map[string]string) {
 	t.Helper()
 	for _, name := range oauthVariables {
@@ -191,6 +191,19 @@ func TestLoadOAuthSettingsWarnsAboutDeprecatedOptions(t *testing.T) {
 	require.Contains(t, output.String(), "--dex-client-secret (DEX_CLIENT_SECRET) is deprecated")
 	require.Contains(t, output.String(), "replacement=OAUTH_DEX_CLIENT_SECRET")
 	require.NotContains(t, output.String(), "dex-client-secret-value")
+}
+
+func TestLoadOAuthSettingsLeavesEnvironmentUnchanged(t *testing.T) {
+	isolateOAuthEnvironment(t, map[string]string{ //nolint:gosec // G101: test fixture, not a credential
+		"DEX_ISSUER_URL": "https://dex.example.com", "DEX_CLIENT_ID": "mcp-kubernetes", "DEX_CLIENT_SECRET": "secret",
+	})
+	settings, err := loadOAuthSettings(&oauthFlags{baseURL: "https://mcp.example.com"}, changedFlags("oauth-base-url"), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.Equal(t, "https://mcp.example.com", settings.Server.Issuer)
+	for _, name := range []string{"OAUTH_ISSUER", "OAUTH_PROVIDER", "OAUTH_DEX_CLIENT_SECRET", "OAUTH_ENABLE_CLIENT_ID_METADATA_DOCUMENTS"} {
+		_, ok := os.LookupEnv(name)
+		require.False(t, ok, name)
+	}
 }
 
 func dexEnvironment(extra map[string]string) map[string]string {

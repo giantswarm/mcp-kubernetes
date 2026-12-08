@@ -11,7 +11,7 @@ import (
 )
 
 // oauthTestConfig sets the OAUTH_* variables of a Google-backed server over
-// env and reads them with oauthconfig.SettingsFromEnv, the production path.
+// env and reads them with oauthconfig.SettingsFromEnv.
 // With OAUTH_PROVIDER=dex in env, the Google variables are left out.
 func oauthTestConfig(t *testing.T, env map[string]string) OAuthConfig {
 	t.Helper()
