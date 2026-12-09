@@ -2,7 +2,7 @@ module github.com/giantswarm/mcp-kubernetes
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/giantswarm/go-selfupdate v1.7.7
