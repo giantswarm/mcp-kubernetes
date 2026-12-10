@@ -124,8 +124,8 @@ github.com/giantswarm/go-selfupdate v1.7.7 h1:VU9EUr+VRlnd/XRPNLy4SVnObdqwuXE7Fn
 github.com/giantswarm/go-selfupdate v1.7.7/go.mod h1:nqRW1Io8Ixo3x8tSnLKkpfenWn2PRf/Zcu548PZp780=
 github.com/giantswarm/mcp-oauth v1.30.0 h1:DvSFraETuJFYP57KDVvA1DN9VwMjeLeI7QA338KmkU4=
 github.com/giantswarm/mcp-oauth v1.30.0/go.mod h1:RWZLaj82xKjF1MaQ56HlToAFaFy/2KAVcj0o04beP7U=
-github.com/giantswarm/mcp-toolkit v0.18.0 h1:ASK6Bbn/pgJI0tit0+TJaAuiswSjqS3YTdKIv+aYCZg=
-github.com/giantswarm/mcp-toolkit v0.18.0/go.mod h1:oDWkh+SMtMQZBcYgXZnwjerNC47SYbknwqvG4XJ8C40=
+github.com/giantswarm/mcp-toolkit v0.19.1 h1:CwEj1sm/0Uqwk1jRPKZXDGFZYrXEqgP+EntbxPMRat4=
+github.com/giantswarm/mcp-toolkit v0.19.1/go.mod h1:cCYrAs0v56hkpZn/50myO9M2ig2mNmRtwgYDOA8sQ/g=
 github.com/giantswarm/mcp-toolkit/telemetry v0.3.0 h1:tZ6RsIYc3VLMYb6SQrihjntsDhCsBCQOfchFohQ0pGU=
 github.com/giantswarm/mcp-toolkit/telemetry v0.3.0/go.mod h1:o87ukYtfz0FAFCkF0Kh6ffiPiTbcRsvBDO5oTaBa94k=
 github.com/giantswarm/selfupdate-cosign v0.3.30 h1:7wv5tls/7UBv1vbtEUbFtLgx+kKWSLjE5hPAttMqrXk=
@@ -296,8 +296,8 @@ github.com/mitchellh/mapstructure v1.5.0 h1:jeMsZIYE/09sWLaz43PL7Gy6RuMjD2eJVyua
 github.com/mitchellh/mapstructure v1.5.0/go.mod h1:bFUtVrKA4DC2yAKiSyO/QUcy7e+RRV2QTWOzhPopBRo=
 github.com/moby/spdystream v0.5.1 h1:9sNYeYZUcci9R6/w7KDaFWEWeV4LStVG78Mpyq/Zm/Y=
 github.com/moby/spdystream v0.5.1/go.mod h1:xBAYlnt/ay+11ShkdFKNAG7LsyK/tmNBVvVOwrfMgdI=
-github.com/modelcontextprotocol/go-sdk v1.9.0 h1:XVjBrIMg82x7ff2bqwSPgRThLp4TC1lGTX74Ofaie1g=
-github.com/modelcontextprotocol/go-sdk v1.9.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
+github.com/modelcontextprotocol/go-sdk v1.9.1 h1:rNIV7/c0NLIZpknHmxmdQsl8APoJOUpH/L+vf0NChvI=
+github.com/modelcontextprotocol/go-sdk v1.9.1/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/modern-go/concurrent v0.0.0-20180228061459-e0a39a4cb421/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
 github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=
 github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd/go.mod h1:6dJC0mAP4ikYIbvyc7fijjWJddQyLn8Ig3JB5CqoB9Q=
