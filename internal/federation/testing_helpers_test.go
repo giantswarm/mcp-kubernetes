@@ -22,14 +22,12 @@ const (
 	testToken = "test-token"
 
 	// testValidKubeconfig is a minimal valid kubeconfig for testing.
-	// Uses insecure-skip-tls-verify to avoid certificate validation issues in tests.
 	testValidKubeconfig = `
 apiVersion: v1
 kind: Config
 clusters:
 - cluster:
     server: https://test-cluster.example.com:6443
-    insecure-skip-tls-verify: true
   name: test-cluster
 contexts:
 - context:
@@ -65,22 +63,7 @@ func createTestFakeDynamicClient(scheme *runtime.Scheme, objects ...runtime.Obje
 
 // createTestCAPICluster creates an unstructured CAPI Cluster resource for testing.
 func createTestCAPICluster(name, namespace string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{
-		Object: map[string]interface{}{
-			"apiVersion": "cluster.x-k8s.io/v1beta2",
-			"kind":       "Cluster",
-			"metadata": map[string]interface{}{
-				"name":      name,
-				"namespace": namespace,
-			},
-			"spec": map[string]interface{}{
-				"paused": false,
-			},
-			"status": map[string]interface{}{
-				"phase": "Provisioned",
-			},
-		},
-	}
+	return createTestCAPIClusterWithEndpoint(name, namespace, "test-cluster.example.com", 6443)
 }
 
 // createTestCAPIClusterWithEndpoint creates an unstructured CAPI Cluster resource with

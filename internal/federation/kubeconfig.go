@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -307,19 +309,28 @@ func extractClusterEndpoint(cluster *unstructured.Unstructured) string {
 		return ""
 	}
 
-	// Try int64 first (API server responses), then float64 (JSON-decoded unstructured data).
-	port, found, _ := unstructured.NestedInt64(cluster.Object, "spec", "controlPlaneEndpoint", "port")
-	if !found {
-		if fport, ok, _ := unstructured.NestedFloat64(cluster.Object, "spec", "controlPlaneEndpoint", "port"); ok {
-			port = int64(fport)
+	raw, found, err := unstructured.NestedFieldNoCopy(cluster.Object, "spec", "controlPlaneEndpoint", "port")
+	if err != nil {
+		return ""
+	}
+	port := int64(6443)
+	if found {
+		switch v := raw.(type) {
+		case int64:
+			port = v
+		case float64:
+			port = int64(v)
+			if float64(port) != v {
+				return ""
+			}
+		default:
+			return ""
+		}
+		if port < 1 || port > 65535 {
+			return ""
 		}
 	}
-
-	// Validate port range (TCP: 1-65535). Out-of-range values default to 6443.
-	if port > 0 && port <= 65535 {
-		return fmt.Sprintf("https://%s:%d", host, port)
-	}
-	return fmt.Sprintf("https://%s:6443", host)
+	return "https://" + net.JoinHostPort(host, strconv.FormatInt(port, 10))
 }
 
 // isValidEndpointHost checks that a host string is safe to use in a URL.
@@ -407,7 +418,7 @@ func (m *Manager) getKubeconfigFromSecret(ctx context.Context, info *ClusterInfo
 	}
 
 	// Parse the kubeconfig YAML into a rest.Config
-	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfigData)
+	config, err := workloadRESTConfig(kubeconfigData, info.Endpoint)
 	if err != nil {
 		m.logger.Debug("Failed to parse kubeconfig data",
 			"cluster", info.Name,
@@ -432,6 +443,68 @@ func (m *Manager) getKubeconfigFromSecret(ctx context.Context, info *ClusterInfo
 		"host", sanitizeHost(config.Host))
 
 	return config, nil
+}
+
+// workloadRESTConfig treats the Secret as data. Only inline credentials and CA
+// data from the selected context may reach the transport.
+func workloadRESTConfig(data []byte, endpoint string) (*rest.Config, error) {
+	doc, err := clientcmd.Load(data)
+	if err != nil {
+		// Parser errors can include the input.
+		return nil, errors.New("invalid kubeconfig document")
+	}
+	ctx := doc.Contexts[doc.CurrentContext]
+	if ctx == nil || doc.CurrentContext == "" {
+		return nil, errors.New("invalid current-context")
+	}
+	cluster := doc.Clusters[ctx.Cluster]
+	auth := doc.AuthInfos[ctx.AuthInfo]
+	if ctx.Cluster == "" || ctx.AuthInfo == "" || cluster == nil || auth == nil {
+		return nil, errors.New("unresolved kubeconfig cluster or user")
+	}
+	if !matchesControlPlaneEndpoint(cluster.Server, endpoint) {
+		return nil, errors.New("server must match the HTTPS controlPlaneEndpoint")
+	}
+	switch {
+	case cluster.ProxyURL != "":
+		return nil, errors.New("proxy-url is forbidden")
+	case cluster.InsecureSkipTLSVerify || cluster.TLSServerName != "":
+		return nil, errors.New("insecure-skip-tls-verify and tls-server-name overrides are forbidden")
+	case cluster.CertificateAuthority != "" || auth.ClientCertificate != "" || auth.ClientKey != "" || auth.TokenFile != "":
+		return nil, errors.New("certificate-authority, client-certificate, client-key and tokenFile paths are forbidden")
+	case auth.Exec != nil || auth.AuthProvider != nil:
+		return nil, errors.New("exec and auth-provider are forbidden")
+	case auth.Impersonate != "" || auth.ImpersonateUID != "" || len(auth.ImpersonateGroups) > 0 || len(auth.ImpersonateUserExtra) > 0:
+		return nil, errors.New("kubeconfig impersonation is forbidden")
+	case auth.Username != "" || auth.Password != "":
+		return nil, errors.New("username and password are forbidden")
+	case (len(auth.ClientCertificateData) == 0) != (len(auth.ClientKeyData) == 0):
+		return nil, errors.New("client-certificate-data and client-key-data must be supplied together")
+	case auth.Token == "" && len(auth.ClientKeyData) == 0:
+		return nil, errors.New("inline workload credentials required")
+	}
+	return &rest.Config{
+		Host:        endpoint,
+		BearerToken: auth.Token,
+		TLSClientConfig: rest.TLSClientConfig{
+			CAData:   cluster.CertificateAuthorityData,
+			CertData: auth.ClientCertificateData,
+			KeyData:  auth.ClientKeyData,
+		},
+	}, nil
+}
+
+func matchesControlPlaneEndpoint(server, endpoint string) bool {
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" ||
+		(u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(server, "?#") || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return strings.EqualFold(endpoint, "https://"+net.JoinHostPort(u.Hostname(), port))
 }
 
 // extractKubeconfigData extracts the kubeconfig YAML from secret data.
