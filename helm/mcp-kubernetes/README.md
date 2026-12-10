@@ -162,6 +162,7 @@ listed caller is no longer admitted.
 | affinity | object | `{}` |  |
 | mcpKubernetes.debug | bool | `false` |  |
 | mcpKubernetes.maxRequestSize | int | `5242880` |  |
+| mcpKubernetes.nonDestructive | bool | `true` |  |
 | mcpKubernetes.kubernetes.inCluster | bool | `true` |  |
 | mcpKubernetes.kubernetes.kubeconfig | string | `""` |  |
 | mcpKubernetes.kubernetes.discoveryCache.enabled | bool | `true` | Share API discovery documents per API server; false reads them on every resource type resolution. |

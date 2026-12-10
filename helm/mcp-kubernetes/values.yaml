@@ -317,6 +317,14 @@ mcpKubernetes:
   # larger request gets 413 Request Entity Too Large.
   maxRequestSize: 5242880  # @schema minimum: 1
 
+  # Non-destructive mode (--non-destructive). true (the default) keeps the
+  # server read-only: create, apply, delete, patch, scale, exec and
+  # port-forward are neither listed nor run. false offers and runs them with
+  # the caller's Kubernetes permissions; gate them with an approval in front
+  # of the server, such as muster's tool approval, where people should
+  # confirm each call.
+  nonDestructive: true
+
   # Kubernetes configuration
   kubernetes:
     # If true, use in-cluster configuration

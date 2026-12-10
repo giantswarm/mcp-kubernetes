@@ -1,0 +1,34 @@
+# mcpKubernetes.nonDestructive: false lets the server offer and run writes.
+suite: Non-destructive mode tests
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: keeps the server non-destructive by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false
+
+  - it: turns non-destructive mode off
+    set:
+      mcpKubernetes.nonDestructive: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false
+
+  - it: keeps the server non-destructive when set to true
+    set:
+      mcpKubernetes.nonDestructive: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false
+
+  - it: keeps the server non-destructive when set to null
+    set:
+      mcpKubernetes.nonDestructive: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false

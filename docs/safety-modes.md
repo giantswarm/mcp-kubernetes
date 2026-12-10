@@ -56,6 +56,11 @@ mcp-kubernetes serve --non-destructive=true
 mcp-kubernetes serve --non-destructive=false
 ```
 
+In the chart, set `mcpKubernetes.nonDestructive: false`. Writes then run with the caller's Kubernetes
+permissions (with `--downstream-oauth`, the person's own). Where people should confirm each call, or
+some tools should stay off, put muster's tool approval in front of the server: Ask for a tool to
+confirm each call, Block to hide it.
+
 ## Dry-Run Mode
 
 Dry-run mode allows mutating operations to be validated by the Kubernetes API server without actually applying them. This is useful for:
