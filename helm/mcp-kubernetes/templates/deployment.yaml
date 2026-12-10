@@ -59,7 +59,8 @@ spec:
             - serve
             - --transport=streamable-http
             - --debug={{ .Values.mcpKubernetes.debug | default false }}
-            {{- if not .Values.mcpKubernetes.nonDestructive }}
+            {{- /* Only an explicit boolean false turns non-destructive mode off; unset or null keeps it on. */}}
+            {{- if and (kindIs "bool" .Values.mcpKubernetes.nonDestructive) (not .Values.mcpKubernetes.nonDestructive) }}
             - --non-destructive=false
             {{- end }}
             {{- with .Values.mcpKubernetes.kubernetes.discoveryCache }}

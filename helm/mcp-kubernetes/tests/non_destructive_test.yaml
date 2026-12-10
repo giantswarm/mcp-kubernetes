@@ -16,3 +16,19 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: --non-destructive=false
+
+  - it: keeps the server non-destructive when set to true
+    set:
+      mcpKubernetes.nonDestructive: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false
+
+  - it: keeps the server non-destructive when set to null
+    set:
+      mcpKubernetes.nonDestructive: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --non-destructive=false
