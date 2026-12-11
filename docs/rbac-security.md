@@ -240,6 +240,8 @@ Use `rbac.create: false` when you manage all RBAC externally. Use `capiMode.rbac
 
 In impersonation mode (`capiMode.workloadClusterAuth.mode: impersonation`) the ServiceAccount reads one Secret for each workload cluster: `<cluster>-kubeconfig`, in the namespace of the CAPI `Cluster` (`internal/federation/kubeconfig.go`, `getKubeconfigFromSecret`). RBAC cannot limit access by a name pattern, so each mode below gives `get` on **every** Secret of the namespaces it covers.
 
+The selected kubeconfig context must reference a cluster and user. Its HTTPS server must match the host and port in the Cluster’s `spec.controlPlaneEndpoint`. Supply a bearer token or an inline client certificate and key. Use `certificate-authority-data` for a private CA. The loader rejects file paths, credential plugins, proxy settings, TLS verification overrides, and impersonation settings in the selected entries. Protect writes to the Cluster endpoint and its kubeconfig Secret because both identify the workload API server.
+
 | Mode | Values | What the ServiceAccount can read | New organization |
 |------|--------|----------------------------------|------------------|
 | Cluster-wide | `clusterWideSecrets: true` | Every Secret in every namespace (`kube-system` too) | Nothing to do |

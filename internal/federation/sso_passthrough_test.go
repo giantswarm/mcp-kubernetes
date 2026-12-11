@@ -223,7 +223,7 @@ func TestExtractClusterEndpoint(t *testing.T) {
 			wantEndpoint: "",
 		},
 		{
-			name: "port out of range defaults to 6443",
+			name: "rejects out-of-range port",
 			cluster: &unstructured.Unstructured{
 				Object: map[string]interface{}{
 					"apiVersion": "cluster.x-k8s.io/v1beta2",
@@ -240,10 +240,10 @@ func TestExtractClusterEndpoint(t *testing.T) {
 					},
 				},
 			},
-			wantEndpoint: "https://api.test-cluster.example.com:6443",
+			wantEndpoint: "",
 		},
 		{
-			name: "negative port defaults to 6443",
+			name: "rejects negative port",
 			cluster: &unstructured.Unstructured{
 				Object: map[string]interface{}{
 					"apiVersion": "cluster.x-k8s.io/v1beta2",
@@ -260,7 +260,7 @@ func TestExtractClusterEndpoint(t *testing.T) {
 					},
 				},
 			},
-			wantEndpoint: "https://api.test-cluster.example.com:6443",
+			wantEndpoint: "",
 		},
 	}
 
