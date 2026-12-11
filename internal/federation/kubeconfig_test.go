@@ -1276,7 +1276,7 @@ func TestWorkloadKubeconfigEndpointAndContext(t *testing.T) {
 }
 
 func TestWorkloadKubeconfigInlineCertificate(t *testing.T) {
-	cluster := createTestCAPIClusterWithEndpoint("test", "org-test", "2001:db8::1", 443)
+	cluster := createTestCAPIClusterWithEndpoint("test", "org-test", "2001:0db8:0:0:0:0:0:1", 443)
 	data := strings.Replace(testValidKubeconfig, "https://test-cluster.example.com:6443",
 		"https://[2001:db8::1]/\n    certificate-authority-data: Y2E=", 1)
 	data = strings.Replace(data, "token: test-token-for-testing",
@@ -1285,7 +1285,7 @@ func TestWorkloadKubeconfigInlineCertificate(t *testing.T) {
 	manager := setupTestManager(t, []*unstructured.Unstructured{cluster}, []*corev1.Secret{secret})
 	config, err := manager.GetKubeconfigForCluster(t.Context(), "test", testUser())
 	require.NoError(t, err)
-	require.Equal(t, "https://[2001:db8::1]:443", config.Host)
+	require.Equal(t, "https://[2001:0db8:0:0:0:0:0:1]:443", config.Host)
 	require.Equal(t, []byte("ca"), config.CAData)
 	require.Equal(t, []byte("cert"), config.CertData)
 	require.Equal(t, []byte("key"), config.KeyData)

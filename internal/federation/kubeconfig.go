@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -504,7 +505,15 @@ func matchesControlPlaneEndpoint(server, endpoint string) bool {
 	if port == "" {
 		port = "443"
 	}
-	return strings.EqualFold(endpoint, "https://"+net.JoinHostPort(u.Hostname(), port))
+	expected, err := url.Parse(endpoint)
+	if err != nil || expected.Port() != port {
+		return false
+	}
+	if addr, err := netip.ParseAddr(expected.Hostname()); err == nil {
+		serverAddr, err := netip.ParseAddr(u.Hostname())
+		return err == nil && serverAddr == addr
+	}
+	return strings.EqualFold(expected.Hostname(), u.Hostname())
 }
 
 // extractKubeconfigData extracts the kubeconfig YAML from secret data.
