@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -1206,4 +1207,86 @@ func TestConnectionValidationTimeoutConfigurable(t *testing.T) {
 		// Should fail within approximately the timeout duration (with some margin)
 		assert.Less(t, elapsed, 2*time.Second, "validation should fail quickly with short timeout")
 	})
+}
+
+func TestGetKubeconfigForCluster_RejectsEndpointMismatch(t *testing.T) {
+	cluster := createTestCAPIClusterWithEndpoint("test", "org-test", "api.example.org", 6443)
+	secret := createTestKubeconfigSecret("test", "org-test", CAPISecretKey, testValidKubeconfig)
+	manager := setupTestManager(t, []*unstructured.Unstructured{cluster}, []*corev1.Secret{secret})
+
+	config, err := manager.GetKubeconfigForCluster(t.Context(), "test", testUser())
+	require.ErrorIs(t, err, ErrKubeconfigInvalid)
+	require.Nil(t, config)
+}
+
+func TestWorkloadClientRejectsUnsupportedSecretFields(t *testing.T) {
+	const credential = "test-token-for-testing"
+	for _, field := range []struct{ location, setting string }{
+		{"cluster", "proxy-url: https://proxy.invalid"},
+		{"cluster", "certificate-authority: unused"},
+		{"cluster", "tls-server-name: unused"},
+		{"cluster", "insecure-skip-tls-verify: true"},
+		{"user", "tokenFile: unused"},
+		{"user", "exec: {}"},
+		{"user", "auth-provider: {name: unused}"},
+		{"user", "client-certificate: unused"},
+		{"user", "client-key: unused"},
+		{"user", "as: unused"},
+		{"user", "as-uid: unused"},
+		{"user", "as-groups: [unused]"},
+		{"user", "as-user-extra: {example: [unused]}"},
+		{"user", "password: unused"},
+		{"user", "client-key-data: YQ=="},
+	} {
+		t.Run(strings.SplitN(field.setting, ":", 2)[0], func(t *testing.T) {
+			marker := field.location + ":\n"
+			data := strings.Replace(testValidKubeconfig, marker, marker+"    "+field.setting+"\n", 1)
+			cluster := createTestCAPICluster("test", "org-test")
+			secret := createTestKubeconfigSecret("test", "org-test", CAPISecretKey, data)
+			manager := setupTestManager(t, []*unstructured.Unstructured{cluster}, []*corev1.Secret{secret})
+			client, err := manager.GetClient(t.Context(), "test", testUser())
+			require.ErrorIs(t, err, ErrKubeconfigInvalid)
+			require.NotContains(t, err.Error(), credential)
+			require.Nil(t, client)
+		})
+	}
+}
+
+func TestWorkloadKubeconfigEndpointAndContext(t *testing.T) {
+	const server = "https://test-cluster.example.com:6443"
+	for _, tc := range []struct{ name, from, to string }{
+		{"HTTP", server, "http://test-cluster.example.com:6443"},
+		{"port", server, "https://test-cluster.example.com:443"},
+		{"path", server, server + "/api"},
+		{"query", server, server + "?x=y"},
+		{"missing context", "current-context: test-context", "current-context: missing"},
+		{"missing cluster", "cluster: test-cluster", "cluster: missing"},
+		{"missing user", "user: test-user", "user: missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := createTestCAPICluster("test", "org-test")
+			data := strings.Replace(testValidKubeconfig, tc.from, tc.to, 1)
+			secret := createTestKubeconfigSecret("test", "org-test", CAPISecretKey, data)
+			manager := setupTestManager(t, []*unstructured.Unstructured{cluster}, []*corev1.Secret{secret})
+			config, err := manager.GetKubeconfigForCluster(t.Context(), "test", testUser())
+			require.ErrorIs(t, err, ErrKubeconfigInvalid)
+			require.Nil(t, config)
+		})
+	}
+}
+
+func TestWorkloadKubeconfigInlineCertificate(t *testing.T) {
+	cluster := createTestCAPIClusterWithEndpoint("test", "org-test", "2001:0db8:0:0:0:0:0:1", 443)
+	data := strings.Replace(testValidKubeconfig, "https://test-cluster.example.com:6443",
+		"https://[2001:db8::1]/\n    certificate-authority-data: Y2E=", 1)
+	data = strings.Replace(data, "token: test-token-for-testing",
+		"client-certificate-data: Y2VydA==\n    client-key-data: a2V5", 1)
+	secret := createTestKubeconfigSecret("test", "org-test", CAPISecretKeyAlternate, data)
+	manager := setupTestManager(t, []*unstructured.Unstructured{cluster}, []*corev1.Secret{secret})
+	config, err := manager.GetKubeconfigForCluster(t.Context(), "test", testUser())
+	require.NoError(t, err)
+	require.Equal(t, "https://[2001:0db8:0:0:0:0:0:1]:443", config.Host)
+	require.Equal(t, []byte("ca"), config.CAData)
+	require.Equal(t, []byte("cert"), config.CertData)
+	require.Equal(t, []byte("key"), config.KeyData)
 }
