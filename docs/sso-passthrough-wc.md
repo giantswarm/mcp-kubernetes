@@ -72,10 +72,7 @@ capiMode:
 
 ### High-Security Configuration
 
-For deployments with strict security requirements, you can disable client caching to ensure:
-- Tokens are never cached beyond their natural lifetime
-- Token revocation takes effect immediately
-- No risk of reusing expired tokens from cache
+Set `disableCaching: true` to keep workload client configurations and their OIDC ID tokens out of the federation cache. Kubernetes still validates the credential on each API request.
 
 ```yaml
 capiMode:
@@ -315,62 +312,17 @@ mcp-kubernetes does not currently support per-cluster audience configuration. Th
 
 Per-cluster audience configuration or token exchange may be added in a future release. See [issue #240](https://github.com/giantswarm/mcp-kubernetes/issues/240) for updates.
 
-### Token Lifetime and Cache TTL
+### Workload client cache
 
-**Important:** In SSO passthrough mode, the user's OAuth token is embedded in the Kubernetes client configuration and cached. If the cache TTL exceeds the token lifetime, operations will fail with authentication errors when using cached clients with expired tokens.
-
-**Configuration:**
+In SSO passthrough mode, a cached Kubernetes client carries the OIDC ID token presented for that request. The cache uses a fingerprint of the credential, so a refreshed ID token selects a fresh client even when the user's claims stay the same. Kubernetes controls token expiry and acceptance. The cache TTL controls how long a client can be reused.
 
 ```yaml
-# Helm values
 capiMode:
   cache:
-    # MUST be <= your OAuth token lifetime
-    ttl: "10m"  # Default: 10 minutes
+    ttl: "10m"
 ```
 
-**Recommendations:**
-
-1. **Set cache TTL <= token lifetime:** If your IdP issues tokens with 1-hour lifetime, set cache TTL to 55 minutes or less.
-
-2. **Check your IdP configuration:** Most OIDC providers (Dex, Google, etc.) issue tokens with 1-hour lifetime by default.
-
-3. **Monitor the warning:** mcp-kubernetes logs a warning at startup if the configured cache TTL exceeds the expected token lifetime:
-   ```
-   WARN cache TTL exceeds OAuth token lifetime cache_ttl=2h token_lifetime=1h
-   ```
-
-4. **Consider shorter TTLs for dynamic environments:** Shorter TTLs (5-15 minutes) improve security by limiting the window of token reuse.
-
-**Current Limitation:**
-
-mcp-kubernetes does not proactively refresh tokens for cached clients. When a cached client's token expires:
-- The next operation using that client will fail with an authentication error
-- The client will be evicted from cache on the next cleanup cycle
-- A new client will be created with a fresh token on the next request
-
-**Mitigation Options:**
-
-For production deployments, choose one of these approaches:
-
-1. **Conservative cache TTL (recommended for most deployments):**
-   - Set cache TTL values shorter than token lifetime (default 10m is usually safe)
-   - Good balance between security and performance
-
-2. **Disable caching entirely (high-security deployments):**
-   ```yaml
-   capiMode:
-     workloadClusterAuth:
-       mode: "sso-passthrough"
-       disableCaching: true
-   ```
-   - Each request uses a fresh client with the current token
-   - Token revocation takes effect immediately
-   - Trade-off: Higher latency per request
-
-3. **Monitor and alert:**
-   - Monitor `mcp_kubernetes_wc_auth_total{result="token_expired"}` metric (if enabled)
-   - Implement retry logic in calling applications
+With `capiMode.workloadClusterAuth.disableCaching: true`, the federation manager skips its workload client cache and builds each client using the current request's credential.
 
 ## Troubleshooting
 

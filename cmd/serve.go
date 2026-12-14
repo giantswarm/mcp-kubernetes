@@ -641,6 +641,7 @@ func runServe(config ServeConfig) error {
 			// Configure SSO passthrough
 			ssoConfig := federation.DefaultSSOPassthroughConfig()
 			ssoConfig.TokenExtractor = oauth.GetIDTokenFromContext
+			ssoConfig.DisableCaching = config.CAPIMode.WorkloadClusterAuth.DisableCaching
 
 			// Use custom CA ConfigMap suffix if configured
 			if config.CAPIMode.WorkloadClusterAuth.CAConfigMapSuffix != "" {
@@ -656,25 +657,14 @@ func runServe(config ServeConfig) error {
 				"disable_caching", config.CAPIMode.WorkloadClusterAuth.DisableCaching)
 
 			if config.CAPIMode.WorkloadClusterAuth.DisableCaching {
-				slog.Info("SSO passthrough caching disabled",
-					"description", "each request creates a fresh client with current SSO token",
-					"security_benefit", "tokens never cached, immediate revocation effect")
+				slog.Info("SSO passthrough workload client caching disabled")
 			}
 
 		default:
 			return fmt.Errorf("invalid workload cluster auth mode: %s (supported: impersonation, sso-passthrough)", wcAuthMode)
 		}
 
-		// Configure cache (skip if SSO passthrough with caching disabled)
-		ssoPassthroughNoCaching := wcAuthMode == string(federation.WorkloadClusterAuthModeSSOPassthrough) &&
-			config.CAPIMode.WorkloadClusterAuth.DisableCaching
-
-		if ssoPassthroughNoCaching {
-			// Security: In SSO passthrough mode with caching disabled,
-			// each request creates a fresh client with the current SSO token.
-			// This ensures token revocation takes effect immediately.
-			slog.Debug("Client caching disabled for SSO passthrough mode")
-		} else if config.CAPIMode.CacheTTL != "" {
+		if config.CAPIMode.CacheTTL != "" {
 			ttl, err := time.ParseDuration(config.CAPIMode.CacheTTL)
 			if err != nil {
 				return fmt.Errorf("invalid cache TTL: %w", err)
@@ -694,15 +684,13 @@ func runServe(config ServeConfig) error {
 				}
 			}
 
-			// Security warning: Cache TTL exceeding OAuth token lifetime
-			// could lead to using expired tokens for cached clients.
 			if ttl > tokenLifetime {
 				// Provide more specific guidance for SSO passthrough mode
-				if wcAuthMode == string(federation.WorkloadClusterAuthModeSSOPassthrough) {
+				if wcAuthMode == string(federation.WorkloadClusterAuthModeSSOPassthrough) && !config.CAPIMode.WorkloadClusterAuth.DisableCaching {
 					slog.Warn("SECURITY: cache TTL exceeds OAuth token lifetime in SSO passthrough mode",
 						"cache_ttl", ttl,
 						"token_lifetime", tokenLifetime,
-						"risk", "expired tokens may be used for cached clients until cache eviction",
+						"risk", "expired credentials may remain in memory until cache eviction",
 						"recommendation", "set CLIENT_CACHE_TTL <= token_lifetime, or enable WC_DISABLE_CACHING=true for high-security deployments")
 				} else {
 					slog.Warn("cache TTL exceeds OAuth token lifetime",

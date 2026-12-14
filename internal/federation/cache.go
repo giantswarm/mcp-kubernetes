@@ -16,31 +16,12 @@ import (
 
 // CacheConfig holds configuration options for the ClientCache.
 //
-// # Security Considerations
-//
-// The TTL setting has security implications: cached clients may persist after a
-// user's OAuth token is invalidated or revoked. To mitigate this:
-//   - Set TTL to be less than or equal to your OAuth token lifetime
-//   - Use DeleteByCluster() when cluster credentials are rotated
-//   - Use Delete() when a user's access should be immediately revoked
-//
-// # Capacity Planning
-//
-// Cache entries are keyed by (clusterName, userEmail) pairs. With the default
-// MaxEntries of 1000, this could represent:
-//   - 1000 users accessing 1 cluster each, or
-//   - 100 users accessing 10 clusters each, or
-//   - 10 users accessing 100 clusters each
-//
-// Monitor the mcp_client_cache_entries metric and adjust MaxEntries based on
-// your actual usage patterns. LRU eviction ensures the most active users/clusters
-// are retained when capacity is exceeded.
+// Entries are partitioned by cluster, user email, and authentication inputs.
+// One user can have multiple entries on a cluster as credentials or claims change.
+// DeleteByCluster evicts clients after cluster credentials rotate.
 type CacheConfig struct {
 	// TTL is the time-to-live for cached clients. After this duration,
 	// entries are eligible for eviction.
-	//
-	// Security note: Set this to be less than or equal to your OAuth token
-	// lifetime to ensure cached clients don't outlive user authorization.
 	//
 	// Default: 10 minutes.
 	TTL time.Duration
@@ -48,7 +29,7 @@ type CacheConfig struct {
 	// MaxEntries is the maximum number of entries the cache can hold.
 	// When exceeded, least recently accessed entries are evicted.
 	//
-	// Each unique (clusterName, userEmail) pair creates one cache entry.
+	// Each cluster, user email, and authentication fingerprint creates one entry.
 	// Monitor the mcp_client_cache_entries metric to tune this value.
 	//
 	// Default: 1000.
@@ -84,10 +65,6 @@ type cachedClient struct {
 	// lastAccessedNanos stores the last accessed time as Unix nanoseconds.
 	// Using atomic for lock-free reads during concurrent access.
 	lastAccessedNanos atomic.Int64
-
-	// Identity info for this cached client
-	clusterName string
-	userEmail   string
 }
 
 // isExpired returns true if the cached client has passed its TTL.
@@ -132,11 +109,10 @@ func (n *noopMetricsRecorder) SetCacheSize(context.Context, int)           {}
 // ClientCache provides thread-safe caching of Kubernetes clients with
 // TTL-based eviction and memory management.
 //
-// The cache is keyed by a composite of cluster name and user email to ensure
-// that clients configured for different users are never shared.
+// The cache and singleflight group use the same authentication partition.
 type ClientCache struct {
 	mu      sync.RWMutex
-	clients map[string]*cachedClient
+	clients map[clientCacheKey]*cachedClient
 
 	// Configuration
 	config CacheConfig
@@ -192,7 +168,7 @@ func withCacheClock(now func() time.Time) ClientCacheOption {
 // The cache automatically starts a background goroutine for cleanup.
 func NewClientCache(opts ...ClientCacheOption) *ClientCache {
 	c := &ClientCache{
-		clients: make(map[string]*cachedClient),
+		clients: make(map[clientCacheKey]*cachedClient),
 		config:  DefaultCacheConfig(),
 		logger:  slog.Default(),
 		metrics: &noopMetricsRecorder{},
@@ -227,17 +203,22 @@ func NewClientCache(opts ...ClientCacheOption) *ClientCache {
 	return c
 }
 
-// cacheKey generates a composite cache key from cluster name and user email.
-// Format: "${clusterName}|${userEmail}"
-func cacheKey(clusterName, userEmail string) string {
-	return fmt.Sprintf("%s|%s", clusterName, userEmail)
+// clientCacheKey separates clients by target and the inputs that determine
+// their credentials and impersonation headers.
+type clientCacheKey struct {
+	clusterName               string
+	userEmail                 string
+	authenticationFingerprint [32]byte
 }
 
-// Get retrieves a cached client for the given cluster and user.
+func (key clientCacheKey) singleflightKey() string {
+	return fmt.Sprintf("%q %q %x", key.clusterName, key.userEmail, key.authenticationFingerprint)
+}
+
+// Get retrieves the cached client for the given key.
 // Returns nil if no valid cached client exists.
 // This method is thread-safe and records cache hit/miss metrics.
-func (c *ClientCache) Get(ctx context.Context, clusterName, userEmail string) *cachedClient {
-	key := cacheKey(clusterName, userEmail)
+func (c *ClientCache) Get(ctx context.Context, key clientCacheKey) *cachedClient {
 	now := c.now()
 
 	c.mu.RLock()
@@ -249,33 +230,32 @@ func (c *ClientCache) Get(ctx context.Context, clusterName, userEmail string) *c
 
 	client, ok := c.clients[key]
 	if !ok {
-		c.metrics.RecordCacheMiss(ctx, clusterName)
+		c.metrics.RecordCacheMiss(ctx, key.clusterName)
 		return nil
 	}
 
 	if client.isExpired(now) {
-		c.metrics.RecordCacheMiss(ctx, clusterName)
+		c.metrics.RecordCacheMiss(ctx, key.clusterName)
 		return nil
 	}
 
 	// Touch to update LRU ordering. This is safe under RLock because
 	// lastAccessedNanos uses atomic operations for lock-free updates.
 	client.touch(now)
-	c.metrics.RecordCacheHit(ctx, clusterName)
+	c.metrics.RecordCacheHit(ctx, key.clusterName)
 
 	return client
 }
 
-// Set stores a client in the cache for the given cluster and user.
+// Set stores a client in the cache for the given key.
 // This method is thread-safe.
-func (c *ClientCache) Set(ctx context.Context, clusterName, userEmail string, clientset kubernetes.Interface, dynamicClient dynamic.Interface, restConfig *rest.Config) {
-	c.setAndReturn(ctx, clusterName, userEmail, clientset, dynamicClient, restConfig)
+func (c *ClientCache) Set(ctx context.Context, key clientCacheKey, clientset kubernetes.Interface, dynamicClient dynamic.Interface, restConfig *rest.Config) {
+	c.setAndReturn(ctx, key, clientset, dynamicClient, restConfig)
 }
 
 // setAndReturn stores a client in the cache and returns the cached entry.
 // This is used internally by GetOrCreate to avoid a redundant Get after Set.
-func (c *ClientCache) setAndReturn(ctx context.Context, clusterName, userEmail string, clientset kubernetes.Interface, dynamicClient dynamic.Interface, restConfig *rest.Config) *cachedClient {
-	key := cacheKey(clusterName, userEmail)
+func (c *ClientCache) setAndReturn(ctx context.Context, key clientCacheKey, clientset kubernetes.Interface, dynamicClient dynamic.Interface, restConfig *rest.Config) *cachedClient {
 	now := c.now()
 
 	c.mu.Lock()
@@ -294,8 +274,6 @@ func (c *ClientCache) setAndReturn(ctx context.Context, clusterName, userEmail s
 		restConfig:    restConfig,
 		createdAt:     now,
 		expiry:        now.Add(c.config.TTL),
-		clusterName:   clusterName,
-		userEmail:     userEmail,
 	}
 	client.lastAccessedNanos.Store(now.UnixNano())
 	c.clients[key] = client
@@ -303,8 +281,8 @@ func (c *ClientCache) setAndReturn(ctx context.Context, clusterName, userEmail s
 	c.metrics.SetCacheSize(ctx, len(c.clients))
 
 	c.logger.Debug("Cached client",
-		"cluster", clusterName,
-		UserHashAttr(userEmail),
+		"cluster", key.clusterName,
+		UserHashAttr(key.userEmail),
 		"expiry", c.config.TTL)
 
 	return client
@@ -314,43 +292,14 @@ func (c *ClientCache) setAndReturn(ctx context.Context, clusterName, userEmail s
 // This method uses singleflight to prevent thundering herd when multiple goroutines
 // request the same client simultaneously.
 //
-// The factory function is called only on cache miss and is guaranteed to be called
-// at most once per unique key, even under high concurrency.
+// The factory function runs only on cache miss and at most once concurrently per key.
 func (c *ClientCache) GetOrCreate(
 	ctx context.Context,
-	clusterName, userEmail string,
+	key clientCacheKey,
 	factory func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error),
 ) (kubernetes.Interface, dynamic.Interface, error) {
-	// Check cache first (fast path)
-	if cached := c.Get(ctx, clusterName, userEmail); cached != nil {
-		return cached.clientset, cached.dynamicClient, nil
-	}
-
-	// Use singleflight to prevent duplicate creation
-	key := cacheKey(clusterName, userEmail)
-
-	result, err, _ := c.createGroup.Do(key, func() (interface{}, error) {
-		// Double-check cache inside singleflight
-		if cached := c.Get(ctx, clusterName, userEmail); cached != nil {
-			return cached, nil
-		}
-
-		// Create new client
-		clientset, dynamicClient, restConfig, err := factory(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		// Store in cache and return the entry directly (avoiding redundant Get)
-		return c.setAndReturn(ctx, clusterName, userEmail, clientset, dynamicClient, restConfig), nil
-	})
-
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cached := result.(*cachedClient)
-	return cached.clientset, cached.dynamicClient, nil
+	clientset, dynamicClient, _, err := c.GetOrCreateFull(ctx, key, factory)
+	return clientset, dynamicClient, err
 }
 
 // GetOrCreateFull is like GetOrCreate but also returns the rest.Config.
@@ -358,20 +307,18 @@ func (c *ClientCache) GetOrCreate(
 // such as exec and port-forward which need to create SPDY connections.
 func (c *ClientCache) GetOrCreateFull(
 	ctx context.Context,
-	clusterName, userEmail string,
+	key clientCacheKey,
 	factory func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error),
 ) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 	// Check cache first (fast path)
-	if cached := c.Get(ctx, clusterName, userEmail); cached != nil {
+	if cached := c.Get(ctx, key); cached != nil {
 		return cached.clientset, cached.dynamicClient, cached.restConfig, nil
 	}
 
 	// Use singleflight to prevent duplicate creation
-	key := cacheKey(clusterName, userEmail)
-
-	result, err, _ := c.createGroup.Do(key, func() (interface{}, error) {
+	result, err, _ := c.createGroup.Do(key.singleflightKey(), func() (any, error) {
 		// Double-check cache inside singleflight
-		if cached := c.Get(ctx, clusterName, userEmail); cached != nil {
+		if cached := c.Get(ctx, key); cached != nil {
 			return cached, nil
 		}
 
@@ -382,7 +329,11 @@ func (c *ClientCache) GetOrCreateFull(
 		}
 
 		// Store in cache and return the entry directly (avoiding redundant Get)
-		return c.setAndReturn(ctx, clusterName, userEmail, clientset, dynamicClient, restConfig), nil
+		cached := c.setAndReturn(ctx, key, clientset, dynamicClient, restConfig)
+		if cached == nil {
+			return nil, ErrManagerClosed
+		}
+		return cached, nil
 	})
 
 	if err != nil {
@@ -393,11 +344,9 @@ func (c *ClientCache) GetOrCreateFull(
 	return cached.clientset, cached.dynamicClient, cached.restConfig, nil
 }
 
-// Delete removes a cached client for the given cluster and user.
+// Delete removes all cached clients for the given cluster and user email.
 // This is useful for invalidating cache entries when credentials change.
 func (c *ClientCache) Delete(ctx context.Context, clusterName, userEmail string) {
-	key := cacheKey(clusterName, userEmail)
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -405,14 +354,21 @@ func (c *ClientCache) Delete(ctx context.Context, clusterName, userEmail string)
 		return
 	}
 
-	if _, ok := c.clients[key]; ok {
-		delete(c.clients, key)
-		c.metrics.RecordCacheEviction(ctx, "manual")
+	deleted := 0
+	for key := range c.clients {
+		if key.clusterName == clusterName && key.userEmail == userEmail {
+			delete(c.clients, key)
+			c.metrics.RecordCacheEviction(ctx, "manual")
+			deleted++
+		}
+	}
+	if deleted > 0 {
 		c.metrics.SetCacheSize(ctx, len(c.clients))
 
-		c.logger.Debug("Deleted cached client",
+		c.logger.Debug("Deleted cached clients for user",
 			"cluster", clusterName,
-			UserHashAttr(userEmail))
+			UserHashAttr(userEmail),
+			"count", deleted)
 	}
 }
 
@@ -427,8 +383,8 @@ func (c *ClientCache) DeleteByCluster(ctx context.Context, clusterName string) {
 	}
 
 	deleted := 0
-	for key, client := range c.clients {
-		if client.clusterName == clusterName {
+	for key := range c.clients {
+		if key.clusterName == clusterName {
 			delete(c.clients, key)
 			deleted++
 		}
@@ -468,7 +424,7 @@ func (c *ClientCache) Close() error {
 
 	// Clear all entries
 	c.mu.Lock()
-	c.clients = make(map[string]*cachedClient)
+	c.clients = make(map[clientCacheKey]*cachedClient)
 	c.mu.Unlock()
 
 	c.logger.Info("Client cache closed")
@@ -531,22 +487,24 @@ func (c *ClientCache) evictIfNeededLocked(ctx context.Context) {
 	}
 
 	// Find the least recently accessed entry
-	var oldestKey string
+	var oldestKey clientCacheKey
+	var found bool
 	var oldestTime time.Time
 
 	for key, client := range c.clients {
 		lastAccessed := client.getLastAccessed()
-		if oldestKey == "" || lastAccessed.Before(oldestTime) {
+		if !found || lastAccessed.Before(oldestTime) {
 			oldestKey = key
 			oldestTime = lastAccessed
+			found = true
 		}
 	}
 
-	if oldestKey != "" {
+	if found {
 		delete(c.clients, oldestKey)
 		c.metrics.RecordCacheEviction(ctx, "lru")
 		c.logger.Debug("Evicted LRU cache entry",
-			"key", oldestKey,
+			"cluster", oldestKey.clusterName,
 			"last_accessed", oldestTime)
 	}
 }

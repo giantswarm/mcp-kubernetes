@@ -51,7 +51,7 @@
 //   - WC RBAC Enforcement: Operations on Workload Clusters use impersonation headers,
 //     delegating authorization to each cluster's RBAC policies.
 //
-//   - User Isolation in Caching: Cached clients are keyed by (cluster, user) pairs.
+//   - User Isolation in Caching: Cache entries distinguish the target cluster, user identity, and request credentials.
 //
 // This two-layer security model ensures that users can only access clusters they have
 // permission to see on the MC, AND they can only perform operations allowed by their
@@ -62,11 +62,12 @@
 // The package implements a thread-safe client cache with TTL-based eviction to
 // optimize performance. Key security properties:
 //
-//   - User Isolation: Each cached client is keyed by both cluster name AND user email,
-//     ensuring user A can never retrieve a client configured for user B.
+//   - User Isolation: Each cache entry belongs to a cluster, user email, and
+//     authentication fingerprint. The fingerprint includes the groups, impersonation
+//     extra, and bearer credentials used to build the client.
 //
 //   - TTL Expiration: Cached clients expire after a configurable TTL (default: 10 minutes).
-//     Set this to be less than or equal to your OAuth token lifetime.
+//     A new bearer credential uses a different entry as soon as it is presented.
 //
 //   - Manual Invalidation: Use DeleteByCluster() when cluster credentials are rotated,
 //     or implement token revocation callbacks to remove specific user entries.

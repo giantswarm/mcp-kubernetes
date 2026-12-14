@@ -192,12 +192,23 @@ func (p *OAuthClientProvider) SetMetrics(metrics OAuthMetricsRecorder) {
 	p.metrics = metrics
 }
 
-// GetClientsForUser returns Kubernetes clients authenticated with the user's OAuth token.
+func (p *OAuthClientProvider) bearerToken(ctx context.Context, user *UserInfo) (token string, fromExtra bool) {
+	if p.tokenExtractor != nil {
+		if token, ok := p.tokenExtractor(ctx); ok && token != "" {
+			return token, false
+		}
+	}
+	if tokens := user.Extra[UserExtraOAuthTokenKey]; len(tokens) > 0 {
+		return tokens[0], true
+	}
+	return "", false
+}
+
+// GetClientsForUser returns Kubernetes clients authenticated with the user's bearer token.
 // The user's OAuth token is extracted from context using the configured TokenExtractor
 // and used as the bearer token for all API requests.
 //
-// This method creates fresh clients for each call. The federation Manager handles
-// caching of these clients per (cluster, user) pair.
+// The federation Manager includes the presented credential in the client cache key.
 //
 // # Metrics
 //
@@ -212,24 +223,7 @@ func (p *OAuthClientProvider) GetClientsForUser(ctx context.Context, user *UserI
 		return nil, nil, nil, fmt.Errorf("user info is required")
 	}
 
-	// Extract OAuth token from context using the configured extractor
-	var bearerToken string
-	var tokenSource string
-	if p.tokenExtractor != nil {
-		token, ok := p.tokenExtractor(ctx)
-		if ok && token != "" {
-			bearerToken = token
-			tokenSource = "context"
-		}
-	}
-
-	// Fallback: check if token is in user.Extra (for testing or alternative flows)
-	if bearerToken == "" && user.Extra != nil {
-		if tokens, ok := user.Extra[UserExtraOAuthTokenKey]; ok && len(tokens) > 0 {
-			bearerToken = tokens[0]
-			tokenSource = "fallback"
-		}
-	}
+	bearerToken, fromExtra := p.bearerToken(ctx, user)
 
 	if bearerToken == "" {
 		p.recordMetric(ctx, "no_token")
@@ -237,7 +231,7 @@ func (p *OAuthClientProvider) GetClientsForUser(ctx context.Context, user *UserI
 	}
 
 	// Record how the token was obtained
-	if tokenSource == "fallback" {
+	if fromExtra {
 		p.recordMetric(ctx, "fallback")
 	}
 
@@ -268,7 +262,7 @@ func (p *OAuthClientProvider) GetClientsForUser(ctx context.Context, user *UserI
 	}
 
 	// Record success metric (only if token came from context, not fallback)
-	if tokenSource == "context" {
+	if !fromExtra {
 		p.recordMetric(ctx, "success")
 	}
 

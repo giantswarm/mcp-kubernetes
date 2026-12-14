@@ -2,9 +2,11 @@ package federation
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -54,28 +56,16 @@ func (n *noopAuthMetricsRecorder) RecordFederationClientCreation(context.Context
 // All methods are thread-safe and can be called concurrently from multiple
 // tool handlers.
 type ClusterClientManager interface {
-	// GetClient returns a Kubernetes client for the target cluster,
-	// configured to impersonate the provided user.
-	// If clusterName is empty, returns the local (Management Cluster) client.
-	//
-	// The returned client has Impersonate-User and Impersonate-Group headers
-	// configured based on the UserInfo, ensuring all operations are executed
-	// under the authenticated user's identity.
+	// GetClient returns a typed Kubernetes client for the target cluster.
+	// An empty clusterName selects the management cluster.
 	GetClient(ctx context.Context, clusterName string, user *UserInfo) (kubernetes.Interface, error)
 
-	// GetDynamicClient returns a dynamic client for the target cluster,
-	// useful for working with CRDs like CAPI resources.
-	// If clusterName is empty, returns the local (Management Cluster) dynamic client.
-	//
-	// Like GetClient, the returned client is configured for user impersonation.
+	// GetDynamicClient returns a dynamic Kubernetes client for the target cluster.
+	// An empty clusterName selects the management cluster.
 	GetDynamicClient(ctx context.Context, clusterName string, user *UserInfo) (dynamic.Interface, error)
 
-	// GetRestConfig returns the REST configuration for the target cluster.
-	// This is needed for operations that require direct REST access,
-	// such as exec and port-forward which create SPDY connections.
-	// If clusterName is empty, returns the local (Management Cluster) config.
-	//
-	// Like GetClient, the returned config is configured for user impersonation.
+	// GetRestConfig returns the Kubernetes REST configuration used for exec and port-forward.
+	// An empty clusterName selects the management cluster.
 	GetRestConfig(ctx context.Context, clusterName string, user *UserInfo) (*rest.Config, error)
 
 	// ListClusters returns a list of available workload clusters.
@@ -158,7 +148,7 @@ type Manager struct {
 	// success/error/rate_limited events). The Manager owns fallback metric recording.
 	privilegedAccessMetrics PrivilegedAccessMetricsRecorder
 
-	// Client cache for remote workload cluster clients (per user)
+	// Client cache for management and workload clusters.
 	cache *ClientCache
 
 	// Cache configuration (set via options, applied during NewManager)
@@ -492,84 +482,79 @@ func (m *Manager) recordPrivilegedMetric(ctx context.Context, userEmail, operati
 }
 
 // GetClient returns a Kubernetes client for the target cluster.
-// Returns ErrUserInfoRequired if user is nil (to prevent privilege escalation).
-// Returns ErrInvalidClusterName if the cluster name fails validation.
 func (m *Manager) GetClient(ctx context.Context, clusterName string, user *UserInfo) (kubernetes.Interface, error) {
-	if err := m.checkClosed(); err != nil {
-		return nil, err
-	}
-
-	// Validate user info (required to prevent privilege escalation)
-	if err := ValidateUserInfo(user); err != nil {
-		return nil, err
-	}
-
-	// If no cluster specified, return local client with impersonation
-	if clusterName == "" {
-		return m.getLocalClientWithImpersonation(ctx, user)
-	}
-
-	// Validate cluster name
-	if err := ValidateClusterName(clusterName); err != nil {
-		return nil, err
-	}
-
-	// Get remote cluster client with impersonation
-	return m.getRemoteClientWithImpersonation(ctx, clusterName, user)
+	clientset, _, _, err := m.getClients(ctx, clusterName, user, "client")
+	return clientset, err
 }
 
 // GetDynamicClient returns a dynamic client for the target cluster.
-// Returns ErrUserInfoRequired if user is nil (to prevent privilege escalation).
-// Returns ErrInvalidClusterName if the cluster name fails validation.
 func (m *Manager) GetDynamicClient(ctx context.Context, clusterName string, user *UserInfo) (dynamic.Interface, error) {
-	if err := m.checkClosed(); err != nil {
-		return nil, err
-	}
-
-	// Validate user info (required to prevent privilege escalation)
-	if err := ValidateUserInfo(user); err != nil {
-		return nil, err
-	}
-
-	// If no cluster specified, return local dynamic client with impersonation
-	if clusterName == "" {
-		return m.getLocalDynamicWithImpersonation(ctx, user)
-	}
-
-	// Validate cluster name
-	if err := ValidateClusterName(clusterName); err != nil {
-		return nil, err
-	}
-
-	// Get remote cluster dynamic client with impersonation
-	return m.getRemoteDynamicWithImpersonation(ctx, clusterName, user)
+	_, dynamicClient, _, err := m.getClients(ctx, clusterName, user, "dynamic client")
+	return dynamicClient, err
 }
 
 // GetRestConfig returns the REST configuration for the target cluster.
-// Returns ErrUserInfoRequired if user is nil (to prevent privilege escalation).
-// Returns ErrInvalidClusterName if the cluster name fails validation.
 func (m *Manager) GetRestConfig(ctx context.Context, clusterName string, user *UserInfo) (*rest.Config, error) {
+	_, _, restConfig, err := m.getClients(ctx, clusterName, user, "rest config")
+	return restConfig, err
+}
+
+func (m *Manager) getClients(ctx context.Context, clusterName string, user *UserInfo, clientKind string) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 	if err := m.checkClosed(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-
-	// Validate user info (required to prevent privilege escalation)
 	if err := ValidateUserInfo(user); err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+	if clusterName != "" {
+		if err := ValidateClusterName(clusterName); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 
-	// If no cluster specified, return local rest config with impersonation
-	if clusterName == "" {
-		return m.getLocalRestConfigWithImpersonation(ctx, user)
+	createClients := func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+		if clusterName == "" {
+			return m.clientProvider.GetClientsForUser(ctx, user)
+		}
+		return m.createRemoteClusterClient(ctx, clusterName, user)
 	}
 
-	// Validate cluster name
-	if err := ValidateClusterName(clusterName); err != nil {
-		return nil, err
+	var workloadBearerToken string
+	if clusterName != "" && m.workloadClusterAuthMode == WorkloadClusterAuthModeSSOPassthrough && m.ssoPassthroughConfig != nil {
+		if m.ssoPassthroughConfig.DisableCaching {
+			return createClients(ctx)
+		}
+		if extractToken := m.ssoPassthroughConfig.TokenExtractor; extractToken != nil {
+			if token, ok := extractToken(ctx); ok {
+				workloadBearerToken = token
+			}
+		}
 	}
 
-	// Get remote cluster rest config with impersonation
-	return m.getRemoteRestConfigWithImpersonation(ctx, clusterName, user)
+	var managementBearerToken string
+	if provider, ok := m.clientProvider.(interface {
+		bearerToken(context.Context, *UserInfo) (string, bool)
+	}); ok {
+		managementBearerToken, _ = provider.bearerToken(ctx, user)
+	}
+
+	groups := user.Groups
+	// Group mapping can write the original order to impersonation extra.
+	if m.groupMapper == nil || clusterName == "" {
+		groups = slices.Clone(groups)
+		slices.Sort(groups)
+	}
+	key := clientCacheKey{
+		clusterName: clusterName,
+		userEmail:   user.Email,
+		authenticationFingerprint: sha256.Sum256(fmt.Appendf(nil, "%q %q %x %x",
+			groups, user.Extra, sha256.Sum256([]byte(managementBearerToken)), sha256.Sum256([]byte(workloadBearerToken)))),
+	}
+	clientset, dynamicClient, restConfig, err := m.cache.GetOrCreateFull(ctx, key, createClients)
+	if err != nil && clusterName == "" {
+		err = fmt.Errorf("failed to get local %s for user: %w", clientKind, err)
+	}
+	return clientset, dynamicClient, restConfig, err
 }
 
 // ListClusters returns all available workload clusters.
@@ -664,102 +649,6 @@ func (m *Manager) Close() error {
 	}
 
 	return nil
-}
-
-// getLocalClientWithImpersonation returns the local client for the user.
-// With OAuth downstream, the ClientProvider returns a client authenticated as the user.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getLocalClientWithImpersonation(ctx context.Context, user *UserInfo) (kubernetes.Interface, error) {
-	// Use empty string for local cluster
-	const localClusterName = ""
-
-	// Try to get from cache or create new
-	clientset, _, err := m.cache.GetOrCreate(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.clientProvider.GetClientsForUser(ctx, user)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get local client for user: %w", err)
-	}
-
-	return clientset, nil
-}
-
-// getLocalDynamicWithImpersonation returns the local dynamic client for the user.
-// With OAuth downstream, the ClientProvider returns a client authenticated as the user.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getLocalDynamicWithImpersonation(ctx context.Context, user *UserInfo) (dynamic.Interface, error) {
-	// Use empty string for local cluster
-	const localClusterName = ""
-
-	// Try to get from cache or create new
-	_, dynamicClient, err := m.cache.GetOrCreate(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.clientProvider.GetClientsForUser(ctx, user)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get local dynamic client for user: %w", err)
-	}
-
-	return dynamicClient, nil
-}
-
-// getRemoteClientWithImpersonation returns a client for a remote workload cluster.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getRemoteClientWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (kubernetes.Interface, error) {
-	// Get client from cache or create new
-	clientset, _, err := m.cache.GetOrCreate(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.createRemoteClusterClient(ctx, clusterName, user)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return clientset, nil
-}
-
-// getRemoteDynamicWithImpersonation returns a dynamic client for a remote workload cluster.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getRemoteDynamicWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (dynamic.Interface, error) {
-	// Get client from cache or create new
-	_, dynamicClient, err := m.cache.GetOrCreate(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.createRemoteClusterClient(ctx, clusterName, user)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return dynamicClient, nil
-}
-
-// getLocalRestConfigWithImpersonation returns the local rest config for the user.
-// With OAuth downstream, the ClientProvider returns a config authenticated as the user.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getLocalRestConfigWithImpersonation(ctx context.Context, user *UserInfo) (*rest.Config, error) {
-	// Use empty string for local cluster
-	const localClusterName = ""
-
-	// Try to get from cache or create new
-	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.clientProvider.GetClientsForUser(ctx, user)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get local rest config for user: %w", err)
-	}
-
-	return restConfig, nil
-}
-
-// getRemoteRestConfigWithImpersonation returns a rest config for a remote workload cluster.
-// Note: user is guaranteed to be non-nil and validated by the public API methods.
-func (m *Manager) getRemoteRestConfigWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (*rest.Config, error) {
-	// Get config from cache or create new
-	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
-		return m.createRemoteClusterClient(ctx, clusterName, user)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return restConfig, nil
 }
 
 // createRemoteClusterClient creates Kubernetes clients for a remote workload cluster.

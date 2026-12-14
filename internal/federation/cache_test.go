@@ -81,40 +81,18 @@ func (m *mockMetricsRecorder) getEvictions(reason string) int {
 	return m.evictions[reason]
 }
 
-func TestCacheKey(t *testing.T) {
-	tests := []struct {
-		clusterName string
-		userEmail   string
-		expected    string
-	}{
-		{
-			clusterName: "prod-cluster",
-			userEmail:   "admin@example.com",
-			expected:    "prod-cluster|admin@example.com",
-		},
-		{
-			clusterName: "",
-			userEmail:   testUserEmail,
-			expected:    "|user@example.com",
-		},
-		{
-			clusterName: "staging",
-			userEmail:   "",
-			expected:    "staging|",
-		},
-		{
-			clusterName: "",
-			userEmail:   "",
-			expected:    "|",
-		},
-	}
+func TestClientCacheSingleflightKey(t *testing.T) {
+	first := clientCacheKey{clusterName: "east", userEmail: "alice@example.com"}
+	otherCluster := first
+	otherCluster.clusterName = "west"
+	otherUser := first
+	otherUser.userEmail = "bob@example.com"
+	otherCredential := first
+	otherCredential.authenticationFingerprint[0] = 1
 
-	for _, tt := range tests {
-		t.Run(tt.expected, func(t *testing.T) {
-			got := cacheKey(tt.clusterName, tt.userEmail)
-			assert.Equal(t, tt.expected, got)
-		})
-	}
+	assert.NotEqual(t, first.singleflightKey(), otherCluster.singleflightKey())
+	assert.NotEqual(t, first.singleflightKey(), otherUser.singleflightKey())
+	assert.NotEqual(t, first.singleflightKey(), otherCredential.singleflightKey())
 }
 
 func TestNewClientCache(t *testing.T) {
@@ -183,16 +161,16 @@ func TestClientCache_SetAndGet(t *testing.T) {
 		userEmail := testUserEmail
 
 		// Initially should be a miss
-		got := cache.Get(ctx, clusterName, userEmail)
+		got := cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail})
 		assert.Nil(t, got)
 		assert.Equal(t, 1, metrics.getMisses())
 
 		// Set the client
-		cache.Set(ctx, clusterName, userEmail, fakeClient, fakeDynamic, nil)
+		cache.Set(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, fakeClient, fakeDynamic, nil)
 		assert.Equal(t, 1, cache.Size())
 
 		// Now should be a hit
-		got = cache.Get(ctx, clusterName, userEmail)
+		got = cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail})
 		assert.NotNil(t, got)
 		assert.Equal(t, 1, metrics.getHits())
 		assert.Equal(t, fakeClient, got.clientset)
@@ -204,17 +182,16 @@ func TestClientCache_SetAndGet(t *testing.T) {
 		user1 := "alice@example.com"
 		user2 := "bob@example.com"
 
-		cache.Set(ctx, clusterName, user1, fakeClient, fakeDynamic, nil)
-		cache.Set(ctx, clusterName, user2, fakeClient, fakeDynamic, nil)
+		cache.Set(ctx, clientCacheKey{clusterName: clusterName, userEmail: user1}, fakeClient, fakeDynamic, nil)
+		cache.Set(ctx, clientCacheKey{clusterName: clusterName, userEmail: user2}, fakeClient, fakeDynamic, nil)
 
 		// Both should be retrievable
-		got1 := cache.Get(ctx, clusterName, user1)
-		got2 := cache.Get(ctx, clusterName, user2)
+		got1 := cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: user1})
+		got2 := cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: user2})
 
 		assert.NotNil(t, got1)
 		assert.NotNil(t, got2)
-		assert.Equal(t, user1, got1.userEmail)
-		assert.Equal(t, user2, got2.userEmail)
+		assert.NotSame(t, got1, got2)
 	})
 }
 
@@ -249,17 +226,17 @@ func TestClientCache_TTLExpiration(t *testing.T) {
 	userEmail := testUserEmail
 
 	// Set a client
-	cache.Set(ctx, clusterName, userEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, fakeClient, fakeDynamic, nil)
 
 	// Should be retrievable immediately
-	got := cache.Get(ctx, clusterName, userEmail)
+	got := cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail})
 	assert.NotNil(t, got)
 
 	// Advance time past TTL
 	currentTime = currentTime.Add(6 * time.Minute)
 
 	// Should now be expired (miss)
-	got = cache.Get(ctx, clusterName, userEmail)
+	got = cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail})
 	assert.Nil(t, got)
 }
 
@@ -281,18 +258,24 @@ func TestClientCache_Delete(t *testing.T) {
 	clusterName := "delete-test"
 	userEmail := testUserEmail
 
-	// Set a client
-	cache.Set(ctx, clusterName, userEmail, fakeClient, fakeDynamic, nil)
-	assert.Equal(t, 1, cache.Size())
+	first := clientCacheKey{clusterName: clusterName, userEmail: userEmail}
+	second := first
+	second.authenticationFingerprint[0] = 1
+	otherCluster := first
+	otherCluster.clusterName = "another-cluster"
+	cache.Set(ctx, first, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, second, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, otherCluster, fakeClient, fakeDynamic, nil)
 
 	// Delete it
 	cache.Delete(ctx, clusterName, userEmail)
-	assert.Equal(t, 0, cache.Size())
-	assert.Equal(t, 1, metrics.getEvictions("manual"))
+	assert.Equal(t, 1, cache.Size())
+	assert.Equal(t, 2, metrics.getEvictions("manual"))
 
 	// Should no longer be retrievable
-	got := cache.Get(ctx, clusterName, userEmail)
-	assert.Nil(t, got)
+	assert.Nil(t, cache.Get(ctx, first))
+	assert.Nil(t, cache.Get(ctx, second))
+	assert.NotNil(t, cache.Get(ctx, otherCluster))
 }
 
 func TestClientCache_DeleteByCluster(t *testing.T) {
@@ -309,9 +292,9 @@ func TestClientCache_DeleteByCluster(t *testing.T) {
 	fakeDynamic := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	// Add multiple users for the same cluster
-	cache.Set(ctx, "cluster-a", "user1@example.com", fakeClient, fakeDynamic, nil)
-	cache.Set(ctx, "cluster-a", "user2@example.com", fakeClient, fakeDynamic, nil)
-	cache.Set(ctx, "cluster-b", "user1@example.com", fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-a", userEmail: "user1@example.com"}, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-a", userEmail: "user2@example.com"}, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-b", userEmail: "user1@example.com"}, fakeClient, fakeDynamic, nil)
 
 	assert.Equal(t, 3, cache.Size())
 
@@ -320,11 +303,11 @@ func TestClientCache_DeleteByCluster(t *testing.T) {
 	assert.Equal(t, 1, cache.Size())
 
 	// cluster-a entries should be gone
-	assert.Nil(t, cache.Get(ctx, "cluster-a", "user1@example.com"))
-	assert.Nil(t, cache.Get(ctx, "cluster-a", "user2@example.com"))
+	assert.Nil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-a", userEmail: "user1@example.com"}))
+	assert.Nil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-a", userEmail: "user2@example.com"}))
 
 	// cluster-b entry should still exist
-	assert.NotNil(t, cache.Get(ctx, "cluster-b", "user1@example.com"))
+	assert.NotNil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-b", userEmail: "user1@example.com"}))
 }
 
 func TestClientCache_LRUEviction(t *testing.T) {
@@ -354,30 +337,30 @@ func TestClientCache_LRUEviction(t *testing.T) {
 	fakeDynamic := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	// Add 3 entries (at capacity)
-	cache.Set(ctx, "cluster-1", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-1", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	currentTime = currentTime.Add(1 * time.Second)
-	cache.Set(ctx, "cluster-2", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-2", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	currentTime = currentTime.Add(1 * time.Second)
-	cache.Set(ctx, "cluster-3", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-3", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 
 	assert.Equal(t, 3, cache.Size())
 
 	// Access cluster-1 to update its lastAccessed time
 	currentTime = currentTime.Add(1 * time.Second)
-	cache.Get(ctx, "cluster-1", testUserEmail)
+	cache.Get(ctx, clientCacheKey{clusterName: "cluster-1", userEmail: testUserEmail})
 
 	// Add a 4th entry - should evict cluster-2 (least recently accessed)
 	currentTime = currentTime.Add(1 * time.Second)
-	cache.Set(ctx, "cluster-4", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-4", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 
 	assert.Equal(t, 3, cache.Size())
 	assert.Equal(t, 1, metrics.getEvictions("lru"))
 
 	// cluster-2 should be evicted (it was accessed before cluster-1 was touched)
-	assert.Nil(t, cache.Get(ctx, "cluster-2", testUserEmail))
-	assert.NotNil(t, cache.Get(ctx, "cluster-1", testUserEmail))
-	assert.NotNil(t, cache.Get(ctx, "cluster-3", testUserEmail))
-	assert.NotNil(t, cache.Get(ctx, "cluster-4", testUserEmail))
+	assert.Nil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-2", userEmail: testUserEmail}))
+	assert.NotNil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-1", userEmail: testUserEmail}))
+	assert.NotNil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-3", userEmail: testUserEmail}))
+	assert.NotNil(t, cache.Get(ctx, clientCacheKey{clusterName: "cluster-4", userEmail: testUserEmail}))
 }
 
 func TestClientCache_GetOrCreate(t *testing.T) {
@@ -406,14 +389,14 @@ func TestClientCache_GetOrCreate(t *testing.T) {
 	userEmail := testUserEmail
 
 	// First call should invoke factory
-	clientset, dynamicClient, err := cache.GetOrCreate(ctx, clusterName, userEmail, factory)
+	clientset, dynamicClient, err := cache.GetOrCreate(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, factory)
 	require.NoError(t, err)
 	assert.NotNil(t, clientset)
 	assert.NotNil(t, dynamicClient)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&factoryCalls))
 
 	// Second call should hit cache, not invoke factory
-	clientset2, dynamicClient2, err := cache.GetOrCreate(ctx, clusterName, userEmail, factory)
+	clientset2, dynamicClient2, err := cache.GetOrCreate(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, factory)
 	require.NoError(t, err)
 	assert.NotNil(t, clientset2)
 	assert.NotNil(t, dynamicClient2)
@@ -453,7 +436,7 @@ func TestClientCache_GetOrCreate_ConcurrentSingleflight(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, err := cache.GetOrCreate(ctx, clusterName, userEmail, factory)
+			_, _, err := cache.GetOrCreate(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, factory)
 			assert.NoError(t, err)
 		}()
 	}
@@ -473,7 +456,7 @@ func TestClientCache_Close(t *testing.T) {
 	scheme := runtime.NewScheme()
 	fakeDynamic := dynamicfake.NewSimpleDynamicClient(scheme)
 
-	cache.Set(ctx, "test", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "test", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	assert.Equal(t, 1, cache.Size())
 
 	// Close should succeed
@@ -485,8 +468,8 @@ func TestClientCache_Close(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Operations after close should be no-ops
-	cache.Set(ctx, "test2", testUserEmail, fakeClient, fakeDynamic, nil)
-	assert.Nil(t, cache.Get(ctx, "test", testUserEmail))
+	cache.Set(ctx, clientCacheKey{clusterName: "test2", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
+	assert.Nil(t, cache.Get(ctx, clientCacheKey{clusterName: "test", userEmail: testUserEmail}))
 }
 
 func TestClientCache_Stats(t *testing.T) {
@@ -517,9 +500,9 @@ func TestClientCache_Stats(t *testing.T) {
 	assert.Equal(t, 10*time.Minute, stats.TTL)
 
 	// Add some entries
-	cache.Set(ctx, "cluster-1", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-1", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	currentTime = currentTime.Add(2 * time.Minute)
-	cache.Set(ctx, "cluster-2", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-2", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 
 	stats = cache.Stats()
 	assert.Equal(t, 2, stats.Size)
@@ -554,8 +537,8 @@ func TestClientCache_Cleanup(t *testing.T) {
 	fakeDynamic := dynamicfake.NewSimpleDynamicClient(scheme)
 
 	// Add some entries
-	cache.Set(ctx, "cluster-1", testUserEmail, fakeClient, fakeDynamic, nil)
-	cache.Set(ctx, "cluster-2", testUserEmail, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-1", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
+	cache.Set(ctx, clientCacheKey{clusterName: "cluster-2", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 
 	assert.Equal(t, 2, cache.Size())
 
@@ -603,9 +586,9 @@ func TestClientCache_ConcurrentAccess(t *testing.T) {
 				// Mix of operations
 				switch j % 4 {
 				case 0:
-					cache.Set(ctx, clusterName, userEmail, fakeClient, fakeDynamic, nil)
+					cache.Set(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail}, fakeClient, fakeDynamic, nil)
 				case 1:
-					cache.Get(ctx, clusterName, userEmail)
+					cache.Get(ctx, clientCacheKey{clusterName: clusterName, userEmail: userEmail})
 				case 2:
 					cache.Size()
 				case 3:
@@ -647,7 +630,7 @@ func TestClientCache_RaceCondition(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				cache.Set(ctx, "cluster", testUserEmail, fakeClient, fakeDynamic, nil)
+				cache.Set(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 			}
 		}(i)
 	}
@@ -658,7 +641,7 @@ func TestClientCache_RaceCondition(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				cache.Get(ctx, "cluster", testUserEmail)
+				cache.Get(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail})
 			}
 		}(i)
 	}
@@ -753,13 +736,13 @@ func BenchmarkClientCache_Get(b *testing.B) {
 
 	// Pre-populate cache
 	for i := 0; i < 100; i++ {
-		cache.Set(ctx, "cluster", testUserEmail, fakeClient, fakeDynamic, nil)
+		cache.Set(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	}
 
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			cache.Get(ctx, "cluster", testUserEmail)
+			cache.Get(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail})
 		}
 	})
 }
@@ -781,7 +764,7 @@ func BenchmarkClientCache_Set(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		cache.Set(ctx, "cluster", testUserEmail, fakeClient, fakeDynamic, nil)
+		cache.Set(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail}, fakeClient, fakeDynamic, nil)
 	}
 }
 
@@ -801,7 +784,7 @@ func BenchmarkClientCache_GetOrCreate(b *testing.B) {
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			_, _, _ = cache.GetOrCreate(ctx, "cluster", testUserEmail, factory)
+			_, _, _ = cache.GetOrCreate(ctx, clientCacheKey{clusterName: "cluster", userEmail: testUserEmail}, factory)
 		}
 	})
 }
