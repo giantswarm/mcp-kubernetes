@@ -451,7 +451,11 @@ func splitEmail(email string) []string {
 	return []string{email}
 }
 
-// GetClientsForUser returns Kubernetes clients authenticated with the user's OAuth token.
+func (p *HybridOAuthClientProvider) bearerToken(ctx context.Context, user *UserInfo) (string, bool) {
+	return p.userProvider.bearerToken(ctx, user)
+}
+
+// GetClientsForUser returns Kubernetes clients authenticated with the user's bearer token.
 // This delegates to the underlying OAuthClientProvider.
 func (p *HybridOAuthClientProvider) GetClientsForUser(ctx context.Context, user *UserInfo) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 	return p.userProvider.GetClientsForUser(ctx, user)

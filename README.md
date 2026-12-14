@@ -132,7 +132,7 @@ mcp-kubernetes serve \
 **Security model:**
 - **Management Cluster RBAC**: Users must have permission to list CAPI Cluster resources and read kubeconfig secrets
 - **Workload Cluster RBAC**: Operations use impersonation headers, delegating authorization to each cluster's RBAC policies
-- **User Isolation**: Cached clients are keyed by (cluster, user) pairs to prevent cross-user access
+- **User Isolation**: Federated client reuse is scoped to the target cluster, user identity, and request credentials
 
 **Impersonation headers added to workload cluster requests:**
 - `Impersonate-User`: User's email from OAuth

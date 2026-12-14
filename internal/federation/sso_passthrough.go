@@ -23,6 +23,9 @@ type SSOPassthroughConfig struct {
 	// TokenExtractor extracts the user's SSO token from context.
 	// This is typically oauth.GetIDTokenFromContext.
 	TokenExtractor TokenExtractor
+
+	// DisableCaching skips the workload client cache for this authentication mode.
+	DisableCaching bool
 }
 
 // DefaultSSOPassthroughConfig returns the default configuration for SSO passthrough.
