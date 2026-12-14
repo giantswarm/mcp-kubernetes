@@ -674,7 +674,7 @@ func (m *Manager) getLocalClientWithImpersonation(ctx context.Context, user *Use
 	const localClusterName = ""
 
 	// Try to get from cache or create new
-	clientset, _, err := m.cache.GetOrCreate(ctx, localClusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	clientset, _, err := m.cache.GetOrCreate(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.clientProvider.GetClientsForUser(ctx, user)
 	})
 	if err != nil {
@@ -692,7 +692,7 @@ func (m *Manager) getLocalDynamicWithImpersonation(ctx context.Context, user *Us
 	const localClusterName = ""
 
 	// Try to get from cache or create new
-	_, dynamicClient, err := m.cache.GetOrCreate(ctx, localClusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	_, dynamicClient, err := m.cache.GetOrCreate(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.clientProvider.GetClientsForUser(ctx, user)
 	})
 	if err != nil {
@@ -706,7 +706,7 @@ func (m *Manager) getLocalDynamicWithImpersonation(ctx context.Context, user *Us
 // Note: user is guaranteed to be non-nil and validated by the public API methods.
 func (m *Manager) getRemoteClientWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (kubernetes.Interface, error) {
 	// Get client from cache or create new
-	clientset, _, err := m.cache.GetOrCreate(ctx, clusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	clientset, _, err := m.cache.GetOrCreate(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.createRemoteClusterClient(ctx, clusterName, user)
 	})
 	if err != nil {
@@ -720,7 +720,7 @@ func (m *Manager) getRemoteClientWithImpersonation(ctx context.Context, clusterN
 // Note: user is guaranteed to be non-nil and validated by the public API methods.
 func (m *Manager) getRemoteDynamicWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (dynamic.Interface, error) {
 	// Get client from cache or create new
-	_, dynamicClient, err := m.cache.GetOrCreate(ctx, clusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	_, dynamicClient, err := m.cache.GetOrCreate(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.createRemoteClusterClient(ctx, clusterName, user)
 	})
 	if err != nil {
@@ -738,7 +738,7 @@ func (m *Manager) getLocalRestConfigWithImpersonation(ctx context.Context, user 
 	const localClusterName = ""
 
 	// Try to get from cache or create new
-	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, localClusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, localClusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.clientProvider.GetClientsForUser(ctx, user)
 	})
 	if err != nil {
@@ -752,7 +752,7 @@ func (m *Manager) getLocalRestConfigWithImpersonation(ctx context.Context, user 
 // Note: user is guaranteed to be non-nil and validated by the public API methods.
 func (m *Manager) getRemoteRestConfigWithImpersonation(ctx context.Context, clusterName string, user *UserInfo) (*rest.Config, error) {
 	// Get config from cache or create new
-	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, clusterName, user.Email, func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
+	_, _, restConfig, err := m.cache.GetOrCreateFull(ctx, clusterName, user.CacheKey(), func(ctx context.Context) (kubernetes.Interface, dynamic.Interface, *rest.Config, error) {
 		return m.createRemoteClusterClient(ctx, clusterName, user)
 	})
 	if err != nil {

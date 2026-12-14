@@ -2,6 +2,11 @@ package federation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -80,6 +85,24 @@ type UserInfo struct {
 	// propagated to the Kubernetes API server via Impersonate-Extra headers.
 	// Common examples include organization IDs, tenant identifiers, or custom claims.
 	Extra map[string][]string
+}
+
+// CacheKey identifies everything impersonation sends for u: user, groups and
+// extra. A cached client therefore never carries groups or extra from an
+// earlier token of the same user.
+func (u *UserInfo) CacheKey() string {
+	groups := slices.Clone(u.Groups)
+	slices.Sort(groups)
+	// json.Marshal sorts map keys, so equal identities encode equally.
+	encoded, err := json.Marshal(struct {
+		Groups []string
+		Extra  map[string][]string
+	}{groups, u.Extra})
+	if err != nil {
+		panic(fmt.Sprintf("federation: encoding impersonation identity: %v", err))
+	}
+	sum := sha256.Sum256(encoded)
+	return u.Email + "#" + hex.EncodeToString(sum[:12])
 }
 
 // ClusterSummary provides basic information about a workload cluster.
