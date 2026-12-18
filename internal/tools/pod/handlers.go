@@ -356,7 +356,7 @@ func handlePortForward(ctx context.Context, request mcp.CallToolRequest, sc *ser
 	}
 
 	// Marshal response to JSON
-	jsonResponse, err := json.MarshalIndent(response, "", "  ")
+	jsonResponse, err := json.Marshal(response)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal response: %v", err)), nil
 	}

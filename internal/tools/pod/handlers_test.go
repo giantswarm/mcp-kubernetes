@@ -48,7 +48,7 @@ func TestPortForwardResponseStructure(t *testing.T) {
 	}
 
 	// Marshal to JSON
-	jsonData, err := json.MarshalIndent(response, "", "  ")
+	jsonData, err := json.Marshal(response)
 	if err != nil {
 		t.Fatalf("Failed to marshal response to JSON: %v", err)
 	}

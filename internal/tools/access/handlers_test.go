@@ -68,14 +68,14 @@ func TestCanIResponse_DeniedFormat(t *testing.T) {
 		},
 	}
 
-	data, err := json.MarshalIndent(response, "", "  ")
+	data, err := json.Marshal(response)
 	require.NoError(t, err)
 
 	t.Logf("Denied response JSON:\n%s", string(data))
 
 	// Verify denial fields
-	assert.Contains(t, string(data), `"allowed": false`)
-	assert.Contains(t, string(data), `"denied": true`)
+	assert.Contains(t, string(data), `"allowed":false`)
+	assert.Contains(t, string(data), `"denied":true`)
 	assert.Contains(t, string(data), `"reason"`)
 }
 
@@ -383,7 +383,7 @@ func TestCanIResponse_WithEvaluationError(t *testing.T) {
 		},
 	}
 
-	data, err := json.MarshalIndent(response, "", "  ")
+	data, err := json.Marshal(response)
 	require.NoError(t, err)
 
 	t.Logf("Evaluation error response JSON:\n%s", string(data))
@@ -436,12 +436,12 @@ func TestCanIResponse_WithSubresource(t *testing.T) {
 		},
 	}
 
-	data, err := json.MarshalIndent(response, "", "  ")
+	data, err := json.Marshal(response)
 	require.NoError(t, err)
 
 	t.Logf("Subresource check response JSON:\n%s", string(data))
 
-	assert.Contains(t, string(data), `"subresource": "exec"`)
+	assert.Contains(t, string(data), `"subresource":"exec"`)
 }
 
 func TestCanIResponse_SpecificResourceName(t *testing.T) {

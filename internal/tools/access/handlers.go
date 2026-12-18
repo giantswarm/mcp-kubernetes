@@ -146,7 +146,7 @@ func HandleCanI(ctx context.Context, request mcp.CallToolRequest, sc *server.Ser
 	}
 
 	// Marshal the response to JSON
-	jsonData, err := json.MarshalIndent(response, "", "  ")
+	jsonData, err := json.Marshal(response)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("failed to format response: %v", err)), nil
 	}

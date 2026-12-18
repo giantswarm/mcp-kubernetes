@@ -60,7 +60,7 @@ func handleGetAPIResources(ctx context.Context, request mcp.CallToolRequest, sc 
 	}
 
 	// Convert paginated response to JSON
-	jsonData, err := json.MarshalIndent(paginatedResponse, "", "  ")
+	jsonData, err := json.Marshal(paginatedResponse)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal API resources: %v", err)), nil
 	}
@@ -102,7 +102,7 @@ func handleGetClusterHealth(ctx context.Context, request mcp.CallToolRequest, sc
 
 	output := buildClusterHealthOutput(health, nodesLimit, includeNodeConditions)
 
-	jsonData, err := json.MarshalIndent(output, "", "  ")
+	jsonData, err := json.Marshal(output)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal cluster health: %v", err)), nil
 	}
