@@ -39,3 +39,7 @@ below. Where they differ from this block, they take precedence.
 <!-- END devctl-managed -->
 
 ## This repository
+
+- Tools return compact JSON (`json.Marshal`), never indented JSON: results
+  go into LLM context windows, where whitespace only costs tokens. The
+  `forbidigo` linter in `.golangci.yml` enforces this outside tests.

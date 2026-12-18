@@ -11,8 +11,25 @@ linters:
   enable:
     - gosec
     - goconst
+    - forbidigo
   settings:
     goconst:
       min-len: 5
       min-occurrences: 5
       ignore-tests: true
+    # Tool results go to LLM context windows, where indentation only costs
+    # tokens and pushes replies over client size limits. Marshal tool output
+    # with json.Marshal (compact). Tests and benchmark reports may indent.
+    forbidigo:
+      forbid:
+        - pattern: ^json\.MarshalIndent$
+          msg: tool output must be compact JSON; use json.Marshal
+        - pattern: ^json\.Indent$
+          msg: tool output must be compact JSON; use json.Marshal
+        - pattern: \.SetIndent$
+          msg: tool output must be compact JSON; do not indent encoders
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - forbidigo

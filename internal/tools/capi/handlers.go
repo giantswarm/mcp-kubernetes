@@ -389,7 +389,7 @@ func handleFederationError(err error, operation string) (*mcp.CallToolResult, er
 
 // formatJSONResult marshals the output to JSON and returns a tool result.
 func formatJSONResult(output interface{}) (*mcp.CallToolResult, error) {
-	jsonData, err := json.MarshalIndent(output, "", "  ")
+	jsonData, err := json.Marshal(output)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("failed to format output: %v", err)), nil
 	}
