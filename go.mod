@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/mcp-oauth v1.34.0
-	github.com/giantswarm/mcp-toolkit v0.23.4
+	github.com/giantswarm/mcp-toolkit v0.23.6
 	github.com/giantswarm/mcp-toolkit/telemetry v0.3.0
 	github.com/giantswarm/selfupdate-cosign v0.3.31
 	github.com/go-jose/go-jose/v4 v4.1.9
