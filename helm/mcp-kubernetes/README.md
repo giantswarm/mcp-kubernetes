@@ -6,7 +6,7 @@ A Helm chart for mcp-kubernetes - Model Context Protocol server for Kubernetes
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | Giant Swarm | <team-bumblebee@giantswarm.io> |  |
 
