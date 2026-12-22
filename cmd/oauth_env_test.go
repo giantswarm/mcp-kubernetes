@@ -299,6 +299,6 @@ func TestLoadOAuthSettingsReadsIDJAGSettings(t *testing.T) {
 	require.Equal(t, oauthserver.AccessTokenFormatJWT, settings.Server.AccessTokenFormat)
 	require.Len(t, settings.Server.PreRegisteredClients, 1)
 	require.Len(t, settings.TrustedIssuers, 1)
-	require.True(t, settings.TrustedIssuers[0].IdPAuthorizationServer)
+	require.True(t, settings.TrustedIssuers[0].IdPAuthorizationServer) //nolint:staticcheck // SA1019: verify the deprecated JSON field still loads for existing deployments.
 	require.False(t, strings.Contains(string(client), "\"d\""), "only the public key is configured")
 }
