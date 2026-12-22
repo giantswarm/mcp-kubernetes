@@ -24,7 +24,7 @@ func handleListContexts(ctx context.Context, request mcp.CallToolRequest, sc *se
 	}
 
 	// Convert contexts to JSON for output
-	jsonData, err := json.MarshalIndent(contexts, "", "  ")
+	jsonData, err := json.Marshal(contexts)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal contexts: %v", err)), nil
 	}
@@ -45,7 +45,7 @@ func handleGetCurrentContext(ctx context.Context, request mcp.CallToolRequest, s
 	}
 
 	// Convert current context to JSON for output
-	jsonData, err := json.MarshalIndent(currentContext, "", "  ")
+	jsonData, err := json.Marshal(currentContext)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal current context: %v", err)), nil
 	}

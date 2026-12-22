@@ -98,7 +98,7 @@ func handleGetResource(ctx context.Context, request mcp.CallToolRequest, sc *ser
 	}
 
 	// Convert the response to JSON for output
-	jsonData, err := json.MarshalIndent(response, "", "  ")
+	jsonData, err := json.Marshal(response)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal resource: %v", err)), nil
 	}
@@ -747,7 +747,7 @@ func handleListResources(ctx context.Context, request mcp.CallToolRequest, sc *s
 
 	if fullOutput {
 		// Return full paginated output with any processing warnings
-		jsonData, err := json.MarshalIndent(paginatedResponse, "", "  ")
+		jsonData, err := json.Marshal(paginatedResponse)
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal paginated resources: %v", err)), nil
 		}
@@ -778,7 +778,7 @@ func handleListResources(ctx context.Context, request mcp.CallToolRequest, sc *s
 		}
 		summary.Metadata[key] = notice
 	}
-	jsonData, err := json.MarshalIndent(summary, "", "  ")
+	jsonData, err := json.Marshal(summary)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal paginated resource summary: %v", err)), nil
 	}
@@ -869,7 +869,7 @@ func handleDescribeResource(ctx context.Context, request mcp.CallToolRequest, sc
 	processedMetadata = maskedDescribeMetadata(processedMetadata, processedResource)
 	result := buildDescribeOutput(processedResource, processedMetadata, description.Meta, description.Events, eventsLimit)
 
-	jsonData, err := json.MarshalIndent(result, "", "  ")
+	jsonData, err := json.Marshal(result)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal description: %v", err)), nil
 	}
@@ -1057,7 +1057,7 @@ func handleCreateResource(ctx context.Context, request mcp.CallToolRequest, sc *
 	}
 
 	// Convert the created resource to JSON for output
-	jsonData, err := json.MarshalIndent(createdObj, "", "  ")
+	jsonData, err := json.Marshal(createdObj)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal created resource: %v", err)), nil
 	}
@@ -1129,7 +1129,7 @@ func handleApplyResource(ctx context.Context, request mcp.CallToolRequest, sc *s
 	}
 
 	// Convert the applied resource to JSON for output
-	jsonData, err := json.MarshalIndent(appliedObj, "", "  ")
+	jsonData, err := json.Marshal(appliedObj)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal applied resource: %v", err)), nil
 	}
@@ -1184,7 +1184,7 @@ func handleDeleteResource(ctx context.Context, request mcp.CallToolRequest, sc *
 	recordK8sOperation(ctx, sc, clusterName, instrumentation.OperationDelete, resourceType, namespace, nil, duration)
 
 	// Convert the response to JSON for output (includes _meta)
-	jsonData, err := json.MarshalIndent(deleteResponse, "", "  ")
+	jsonData, err := json.Marshal(deleteResponse)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal response: %v", err)), nil
 	}
@@ -1281,7 +1281,7 @@ func handlePatchResource(ctx context.Context, request mcp.CallToolRequest, sc *s
 	}
 
 	// Convert the response to JSON for output
-	jsonData, err := json.MarshalIndent(response, "", "  ")
+	jsonData, err := json.Marshal(response)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal patched resource: %v", err)), nil
 	}
@@ -1339,7 +1339,7 @@ func handleScaleResource(ctx context.Context, request mcp.CallToolRequest, sc *s
 	recordK8sOperation(ctx, sc, clusterName, instrumentation.OperationScale, resourceType, namespace, nil, duration)
 
 	// Convert the scale response to JSON for output (includes _meta)
-	jsonData, err := json.MarshalIndent(scaleResponse, "", "  ")
+	jsonData, err := json.Marshal(scaleResponse)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal response: %v", err)), nil
 	}
@@ -1393,7 +1393,7 @@ func handleSummaryResponse(items []runtime.Object, processor *output.Processor, 
 		}
 	}
 
-	jsonData, err := json.MarshalIndent(response, "", "  ")
+	jsonData, err := json.Marshal(response)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal summary: %v", err)), nil
 	}
