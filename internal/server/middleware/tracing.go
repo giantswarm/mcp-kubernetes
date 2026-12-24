@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 
+	"github.com/giantswarm/mcp-toolkit/telemetry/tracing"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -17,15 +18,6 @@ import (
 // it, the request context carries the caller's trace ID even without an
 // exporter, so an error reference matches the ID the caller logged.
 func Tracing(next http.Handler) http.Handler {
-	return otelhttp.NewHandler(next, "mcp-kubernetes",
-		otelhttp.WithFilter(traced),
+	return tracing.HTTPHandler(next, "mcp-kubernetes",
 		otelhttp.WithPropagators(propagation.TraceContext{}))
-}
-
-func traced(r *http.Request) bool {
-	switch r.URL.Path {
-	case "/healthz", "/readyz", "/metrics":
-		return false
-	}
-	return true
 }
