@@ -387,7 +387,7 @@ The server exposes the following OAuth 2.1 endpoints:
 | Endpoint | Description | RFC |
 |----------|-------------|-----|
 | `/.well-known/oauth-authorization-server` | Authorization Server Metadata | RFC 8414 |
-| `/.well-known/oauth-protected-resource` | Protected Resource Metadata | RFC 9728 |
+| `/.well-known/oauth-protected-resource` | Protected Resource Metadata, also served under the path of `OAUTH_RESOURCE` (for example `/.well-known/oauth-protected-resource/mcp`) | RFC 9728 |
 | `/oauth/register` | Dynamic Client Registration | RFC 7591 |
 | `/oauth/authorize` | OAuth Authorization | RFC 6749 |
 | `/oauth/token` | Token Endpoint | RFC 6749 |

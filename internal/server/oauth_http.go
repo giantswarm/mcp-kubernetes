@@ -218,8 +218,8 @@ func NewOAuthHTTPServer(mcpServer *mcpserver.MCPServer, serverType string, confi
 
 // setupOAuthRoutes registers OAuth 2.1 endpoints on the mux
 func (s *OAuthHTTPServer) setupOAuthRoutes(mux *http.ServeMux) {
-	// Protected Resource Metadata endpoint (RFC 9728)
-	mux.HandleFunc("/.well-known/oauth-protected-resource", s.oauthHandler.ServeProtectedResourceMetadata)
+	// Protected Resource Metadata endpoints (RFC 9728): the root and the path of the resource identifier
+	s.oauthHandler.RegisterProtectedResourceMetadataRoutes(mux, "")
 
 	// Authorization Server Metadata endpoint (RFC 8414)
 	mux.HandleFunc("/.well-known/oauth-authorization-server", s.oauthHandler.ServeAuthorizationServerMetadata)

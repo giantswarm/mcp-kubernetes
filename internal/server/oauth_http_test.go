@@ -234,6 +234,42 @@ func TestJWTBearerGrantAdvertisedOnlyWhenConfigured(t *testing.T) {
 	}), jwtBearer)
 }
 
+// TestProtectedResourceMetadataPaths checks that the metadata is served at the
+// root and at the path RFC 9728 section 3.1 derives from the resource identifier.
+func TestProtectedResourceMetadataPaths(t *testing.T) {
+	const root = "/.well-known/oauth-protected-resource"
+	for _, tt := range []struct {
+		name     string
+		env      map[string]string
+		resource string
+		paths    []string
+	}{
+		{name: "default resource", resource: "https://mcp.example.com", paths: []string{root}},
+		{
+			name:     "resource with a path",
+			env:      map[string]string{"OAUTH_RESOURCE": "https://mcp.example.com/mcp"},
+			resource: "https://mcp.example.com/mcp",
+			paths:    []string{root, root + "/mcp"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			oauthServer := newTestOAuthServer(t, tt.env)
+			mux := http.NewServeMux()
+			(&OAuthHTTPServer{oauthHandler: handler.New(oauthServer, oauthServer.Logger)}).setupOAuthRoutes(mux)
+			for _, path := range tt.paths {
+				response := httptest.NewRecorder()
+				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "https://mcp.example.com"+path, nil))
+				require.Equal(t, http.StatusOK, response.Code, path)
+				var metadata struct {
+					Resource string `json:"resource"`
+				}
+				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &metadata))
+				require.Equal(t, tt.resource, metadata.Resource, path)
+			}
+		})
+	}
+}
+
 // TestClientRegistrationRateLimiterConfiguration tests that maxClientsPerIP is properly passed
 // to the client registration rate limiter
 func TestClientRegistrationRateLimiterConfiguration(t *testing.T) {
