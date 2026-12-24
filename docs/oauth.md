@@ -378,7 +378,9 @@ See the [Production Secret Management](#production-secret-management) section be
 | `OAUTH_DEX_CLIENT_SECRET` | Dex OAuth Client Secret (Dex provider) | Use secret manager |
 | `OAUTH_DEX_CONNECTOR_ID` | Dex connector ID (optional) | ConfigMap |
 | `OAUTH_ENCRYPTION_KEY` | OAuth encryption key (32 bytes, base64) | Use secret manager |
-| `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins | ConfigMap or secret manager |
+| `ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins; the MCP endpoint accepts requests from them too | ConfigMap or secret manager |
+| `MCP_ALLOWED_ORIGINS` | Comma-separated list of browser origins that may call the MCP endpoint from another origin; any other cross-origin request gets 403 | ConfigMap |
+| `MCP_ALLOWED_HOSTS` | Comma-separated list of `Host` header values the server is reached by | ConfigMap |
 
 ## OAuth Endpoints
 

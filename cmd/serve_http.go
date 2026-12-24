@@ -7,12 +7,29 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/giantswarm/mcp-toolkit/httpx"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/instrumentation"
 	"github.com/giantswarm/mcp-kubernetes/internal/server"
 	"github.com/giantswarm/mcp-kubernetes/internal/server/middleware"
 )
+
+// streamableHTTPHandler is the Streamable HTTP MCP endpoint: it requires the
+// static bearer token authToken and refuses a request whose Origin or Host
+// the policy of MCP_ALLOWED_HOSTS and MCP_ALLOWED_ORIGINS does not accept.
+func streamableHTTPHandler(mcpSrv *mcpserver.MCPServer, endpoint, authToken string) (http.Handler, error) {
+	origins := httpx.OriginPolicyFromEnv()
+	mcpHandler := mcpserver.NewStreamableHTTPServer(mcpSrv,
+		mcpserver.WithEndpointPath(endpoint),
+		mcpserver.WithAllowedHosts(origins.AllowedHosts...),
+	)
+	protected, err := httpx.ProtectOriginWith(middleware.RequireBearerToken(authToken)(mcpHandler), origins)
+	if err != nil {
+		return nil, fmt.Errorf("MCP origin policy: %w", err)
+	}
+	return protected, nil
+}
 
 // runStreamableHTTPServer runs the server with Streamable HTTP transport; the
 // MCP endpoint requires the static bearer token authToken and request bodies
@@ -21,13 +38,13 @@ func runStreamableHTTPServer(mcpSrv *mcpserver.MCPServer, addr, endpoint, authTo
 	// Create a custom HTTP server (metrics are now on a separate server)
 	mux := http.NewServeMux()
 
-	// Create Streamable HTTP handler
-	mcpHandler := mcpserver.NewStreamableHTTPServer(mcpSrv,
-		mcpserver.WithEndpointPath(endpoint),
-	)
-
-	// Add MCP endpoint behind the bearer token; health checks stay open
-	mux.Handle(endpoint, middleware.RequireBearerToken(authToken)(mcpHandler))
+	// Add MCP endpoint behind the origin policy and the bearer token; health
+	// checks stay open
+	mcpHandler, err := streamableHTTPHandler(mcpSrv, endpoint, authToken)
+	if err != nil {
+		return err
+	}
+	mux.Handle(endpoint, mcpHandler)
 
 	// Note: Metrics are served on a separate metrics server for security
 	// See startMetricsServer() for the dedicated /metrics endpoint
@@ -47,7 +64,6 @@ func runStreamableHTTPServer(mcpSrv *mcpserver.MCPServer, addr, endpoint, authTo
 	// Start metrics server if enabled
 	var metricsServer *server.MetricsServer
 	if metricsConfig.Enabled && provider != nil && provider.Enabled() {
-		var err error
 		metricsServer, err = startMetricsServer(metricsConfig, provider)
 		if err != nil {
 			return fmt.Errorf("failed to start metrics server: %w", err)

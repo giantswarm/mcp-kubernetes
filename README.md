@@ -246,6 +246,16 @@ The `sse` transport authenticates with the bearer token only.
 --disable-streaming          # Disable streaming for streamable-http transport
 ```
 
+The HTTP transports answer requests without an `Origin` header and a browser's
+requests from the server's own origin; any other origin gets 403 Forbidden.
+Two environment variables, each a comma-separated list, widen that
+(`mcp.allowedOrigins` and `mcp.allowedHosts` in the Helm chart):
+
+| Variable | Meaning |
+| --- | --- |
+| `MCP_ALLOWED_ORIGINS` | Browser origins, `scheme://host[:port]`, that may call the MCP endpoint from another origin. With OAuth enabled, the origins of `ALLOWED_ORIGINS` are accepted too. |
+| `MCP_ALLOWED_HOSTS` | `Host` header values the server is reached by. Unset: only a request on a loopback listener has its `Host` checked. Set: every request's `Host` must be one of them or a loopback host. |
+
 ## Running in Kubernetes
 
 The recommended way to deploy mcp-kubernetes in a Kubernetes cluster is using the Helm chart, which handles RBAC, Ingress, TLS, and OAuth configuration.

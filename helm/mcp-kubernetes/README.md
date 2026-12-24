@@ -160,6 +160,8 @@ listed caller is no longer admitted.
 | nodeSelector | object | `{}` |  |
 | tolerations | list | `[]` |  |
 | affinity | object | `{}` |  |
+| mcp.allowedHosts | list | `[]` | Host header values the server is reached by (MCP_ALLOWED_HOSTS). Empty: only a request on a loopback listener has its Host checked. With any listed, every request's Host must be one of them or a loopback host, including the Service name in-cluster callers use. |
+| mcp.allowedOrigins | list | `[]` | Browser origins, scheme://host[:port] with scheme http or https, that may call the MCP endpoint from another origin (MCP_ALLOWED_ORIGINS). |
 | mcpKubernetes.debug | bool | `false` |  |
 | mcpKubernetes.maxRequestSize | int | `5242880` |  |
 | mcpKubernetes.nonDestructive | bool | `true` |  |
