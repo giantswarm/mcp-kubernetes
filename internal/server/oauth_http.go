@@ -30,11 +30,12 @@ const (
 	OAuthProviderDex    = "dex"
 	OAuthProviderGoogle = "google"
 
-	// DefaultIPRateLimit is the default rate limit for requests per IP (requests/second)
-	DefaultIPRateLimit = 10
+	// DefaultIPRateLimit is the default rate limit for requests per IP (requests/second).
+	// All users of an MCP gateway share its address, so the limit must fit many people.
+	DefaultIPRateLimit = 50
 
 	// DefaultIPBurst is the default burst size for IP rate limiting
-	DefaultIPBurst = 20
+	DefaultIPBurst = 100
 
 	// DefaultUserRateLimit is the default rate limit for authenticated users (requests/second)
 	DefaultUserRateLimit = 100
