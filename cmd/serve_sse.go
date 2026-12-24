@@ -7,12 +7,30 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/giantswarm/mcp-toolkit/httpx"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/instrumentation"
 	"github.com/giantswarm/mcp-kubernetes/internal/server"
 	"github.com/giantswarm/mcp-kubernetes/internal/server/middleware"
 )
+
+// sseHandler serves the SSE and message endpoints: both require the static
+// bearer token authToken and refuse a request whose Origin or Host the policy
+// of MCP_ALLOWED_HOSTS and MCP_ALLOWED_ORIGINS does not accept.
+func sseHandler(mcpSrv *mcpserver.MCPServer, sseEndpoint, messageEndpoint, authToken string) (http.Handler, error) {
+	origins := httpx.OriginPolicyFromEnv()
+	sseServer := mcpserver.NewSSEServer(mcpSrv,
+		mcpserver.WithSSEEndpoint(sseEndpoint),
+		mcpserver.WithMessageEndpoint(messageEndpoint),
+		mcpserver.WithSSEAllowedHosts(origins.AllowedHosts...),
+	)
+	protected, err := httpx.ProtectOriginWith(middleware.RequireBearerToken(authToken)(sseServer), origins)
+	if err != nil {
+		return nil, fmt.Errorf("MCP origin policy: %w", err)
+	}
+	return protected, nil
+}
 
 // runSSEServer runs the server with SSE transport; both endpoints require the
 // static bearer token authToken and request bodies are limited to
@@ -28,16 +46,13 @@ func runSSEServer(mcpSrv *mcpserver.MCPServer, addr, sseEndpoint, messageEndpoin
 	// Create a custom HTTP server (metrics are now on a separate server)
 	mux := http.NewServeMux()
 
-	// Create SSE handler
-	sseHandler := mcpserver.NewSSEServer(mcpSrv,
-		mcpserver.WithSSEEndpoint(sseEndpoint),
-		mcpserver.WithMessageEndpoint(messageEndpoint),
-	)
-
-	// Add SSE and message endpoints
-	requireToken := middleware.RequireBearerToken(authToken)
-	mux.Handle(sseEndpoint, requireToken(sseHandler))
-	mux.Handle(messageEndpoint, requireToken(sseHandler))
+	// Add SSE and message endpoints behind the origin policy and the bearer token
+	endpoints, err := sseHandler(mcpSrv, sseEndpoint, messageEndpoint, authToken)
+	if err != nil {
+		return err
+	}
+	mux.Handle(sseEndpoint, endpoints)
+	mux.Handle(messageEndpoint, endpoints)
 
 	// Note: Metrics are served on a separate metrics server for security
 	// See startMetricsServer() for the dedicated /metrics endpoint
@@ -57,7 +72,6 @@ func runSSEServer(mcpSrv *mcpserver.MCPServer, addr, sseEndpoint, messageEndpoin
 	// Start metrics server if enabled
 	var metricsServer *server.MetricsServer
 	if metricsConfig.Enabled && provider != nil && provider.Enabled() {
-		var err error
 		metricsServer, err = startMetricsServer(metricsConfig, provider)
 		if err != nil {
 			return fmt.Errorf("failed to start metrics server: %w", err)

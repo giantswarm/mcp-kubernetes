@@ -1,0 +1,47 @@
+# The server reads its origin policy from mcp.allowedHosts and mcp.allowedOrigins.
+suite: MCP origin policy tests
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: sets neither variable by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_ALLOWED_HOSTS
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_ALLOWED_ORIGINS
+          any: true
+
+  - it: passes the allowed hosts and origins
+    set:
+      mcp:
+        allowedHosts:
+          - mcp-kubernetes.example.com
+          - mcp-kubernetes.agent-platform.svc
+        allowedOrigins:
+          - https://portal.example.com
+          - http://localhost:3000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_ALLOWED_HOSTS
+            value: mcp-kubernetes.example.com,mcp-kubernetes.agent-platform.svc
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_ALLOWED_ORIGINS
+            value: https://portal.example.com,http://localhost:3000
+
+  - it: refuses an origin that is not scheme://host[:port]
+    set:
+      mcp:
+        allowedOrigins:
+          - portal.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: mcp.allowedOrigins

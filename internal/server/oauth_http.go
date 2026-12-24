@@ -17,6 +17,7 @@ import (
 	"github.com/giantswarm/mcp-oauth/security"
 	oauthserver "github.com/giantswarm/mcp-oauth/server"
 	"github.com/giantswarm/mcp-oauth/storage"
+	"github.com/giantswarm/mcp-toolkit/httpx"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/instrumentation"
@@ -243,11 +244,17 @@ func (s *OAuthHTTPServer) setupOAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/oauth/introspect", s.oauthHandler.ServeTokenIntrospection)
 }
 
-// setupMCPRoutes registers MCP endpoints on the mux
-func (s *OAuthHTTPServer) setupMCPRoutes(mux *http.ServeMux) error {
+// setupMCPRoutes registers MCP endpoints on the mux. They refuse a request
+// whose Origin or Host the policy of MCP_ALLOWED_HOSTS and MCP_ALLOWED_ORIGINS
+// does not accept; corsOrigins, the origins of ALLOWED_ORIGINS, are accepted
+// too.
+func (s *OAuthHTTPServer) setupMCPRoutes(mux *http.ServeMux, corsOrigins []string) error {
 
 	switch s.serverType {
 	case "streamable-http":
+		origins := httpx.OriginPolicyFromEnv()
+		origins.TrustedOrigins = append(origins.TrustedOrigins, corsOrigins...)
+
 		// Create Streamable HTTP server with HTTPContextFunc to propagate access token
 		// to mcp-go's tool execution context. The token is set in r.Context() by our
 		// middleware chain, and we copy it to mcp-go's internal context here.
@@ -259,11 +266,13 @@ func (s *OAuthHTTPServer) setupMCPRoutes(mux *http.ServeMux) error {
 				mcpserver.WithEndpointPath("/mcp"),
 				mcpserver.WithDisableStreaming(true),
 				mcpserver.WithHTTPContextFunc(httpContextFunc),
+				mcpserver.WithAllowedHosts(origins.AllowedHosts...),
 			)
 		} else {
 			httpServer = mcpserver.NewStreamableHTTPServer(s.mcpServer,
 				mcpserver.WithEndpointPath("/mcp"),
 				mcpserver.WithHTTPContextFunc(httpContextFunc),
+				mcpserver.WithAllowedHosts(origins.AllowedHosts...),
 			)
 		}
 
@@ -276,7 +285,11 @@ func (s *OAuthHTTPServer) setupMCPRoutes(mux *http.ServeMux) error {
 
 		// Authenticate configured forwarded ID tokens or normal OAuth bearers.
 		// Require an email before the injector and Kubernetes tool dispatch.
-		mux.Handle("/mcp", s.authenticateForwardedBearer(requireIdentity(accessTokenInjector)))
+		protected, err := httpx.ProtectOriginWith(s.authenticateForwardedBearer(requireIdentity(accessTokenInjector)), origins)
+		if err != nil {
+			return fmt.Errorf("MCP origin policy: %w", err)
+		}
+		mux.Handle("/mcp", protected)
 
 		return nil
 	default:
@@ -315,7 +328,7 @@ func (s *OAuthHTTPServer) Start(addr string, config OAuthConfig) error {
 	s.setupOAuthRoutes(mux)
 
 	// Setup MCP endpoints
-	if err := s.setupMCPRoutes(mux); err != nil {
+	if err := s.setupMCPRoutes(mux, allowedOrigins); err != nil {
 		return err
 	}
 

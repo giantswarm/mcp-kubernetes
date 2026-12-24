@@ -583,6 +583,26 @@
         "managementCluster": {
             "type": "string"
         },
+        "mcp": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "allowedHosts": {
+                    "type": "array",
+                    "description": "Host header values the server is reached by (MCP_ALLOWED_HOSTS). Empty: only a request on a loopback listener has its Host checked. With any listed, every request's Host must be one of them or a loopback host, including the Service name in-cluster callers use.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "allowedOrigins": {
+                    "type": "array",
+                    "description": "Browser origins, scheme://host[:port] with scheme http or https, that may call the MCP endpoint from another origin (MCP_ALLOWED_ORIGINS).",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "mcpKubernetes": {
             "type": "object",
             "additionalProperties": false,

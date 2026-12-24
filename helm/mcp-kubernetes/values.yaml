@@ -306,6 +306,19 @@ tolerations: []
 
 affinity: {}  # @schema additionalProperties: true
 
+# Origin policy of the MCP endpoint. With both lists empty the server answers
+# requests without an Origin header and a browser's requests from its own
+# origin, and refuses every other origin with 403 Forbidden.
+mcp:
+  # -- Host header values the server is reached by (MCP_ALLOWED_HOSTS). Empty:
+  # only a request on a loopback listener has its Host checked. With any
+  # listed, every request's Host must be one of them or a loopback host,
+  # including the Service name in-cluster callers use.
+  allowedHosts: []  # @schema item: string
+  # -- Browser origins, scheme://host[:port] with scheme http or https, that
+  # may call the MCP endpoint from another origin (MCP_ALLOWED_ORIGINS).
+  allowedOrigins: []  # @schema item: string
+
 # MCP Kubernetes specific configuration
 mcpKubernetes:
   # Enable debug mode (default: false)

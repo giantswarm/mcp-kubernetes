@@ -153,6 +153,19 @@ spec:
             {{- /* An env var, not the flag: an image.tag pinned to a release before the limit ignores it */}}
             - name: MAX_REQUEST_SIZE
               value: {{ int64 .Values.mcpKubernetes.maxRequestSize | quote }}
+            {{- with .Values.mcp.allowedHosts }}
+            - name: MCP_ALLOWED_HOSTS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.mcp.allowedOrigins }}
+            {{- range . }}
+            {{- if not (regexMatch "^https?://[^/?#]+$" .) }}
+            {{- fail (printf "mcp.allowedOrigins: %q must be scheme://host[:port] with scheme http or https" .) }}
+            {{- end }}
+            {{- end }}
+            - name: MCP_ALLOWED_ORIGINS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.mcpKubernetes.kubernetes.inCluster }}
             - name: KUBERNETES_IN_CLUSTER
               value: "true"

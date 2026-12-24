@@ -25,6 +25,7 @@ import (
 
 	"github.com/giantswarm/mcp-oauth/handler"
 	"github.com/giantswarm/mcp-oauth/security"
+	"github.com/giantswarm/mcp-toolkit/httpx"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/giantswarm/mcp-kubernetes/internal/mcp/oauth"
@@ -122,7 +123,7 @@ func TestMCPForwardedDexToken(t *testing.T) {
 	d := newForwardedDex(t)
 	srv := d.server(t, []string{"agent-platform"})
 	mux := http.NewServeMux()
-	require.NoError(t, srv.setupMCPRoutes(mux))
+	require.NoError(t, srv.setupMCPRoutes(mux, nil))
 	badKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -239,7 +240,7 @@ func TestForwardedDexBearerScheme(t *testing.T) {
 	bearer := d.token(t, nil, nil)
 	srv := d.server(t, []string{"agent-platform"})
 	mux := http.NewServeMux()
-	require.NoError(t, srv.setupMCPRoutes(mux))
+	require.NoError(t, srv.setupMCPRoutes(mux, nil))
 	for _, scheme := range []string{"Bearer", "bearer", "BEARER"} {
 		t.Run(scheme, func(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}`))
@@ -270,7 +271,7 @@ func TestForwardedDexFallbackIPLimit(t *testing.T) {
 	srv.oauthServer.RateLimiter.Stop()
 	srv.oauthServer.RateLimiter = security.NewRateLimiter(0, 1, srv.oauthServer.Logger)
 	mux := http.NewServeMux()
-	require.NoError(t, srv.setupMCPRoutes(mux))
+	require.NoError(t, srv.setupMCPRoutes(mux, nil))
 	bearer := d.token(t, map[string]any{"aud": "untrusted"}, nil)
 	for _, want := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", nil)
@@ -281,5 +282,33 @@ func TestForwardedDexFallbackIPLimit(t *testing.T) {
 		if want == http.StatusUnauthorized {
 			require.Contains(t, response.Header().Get("WWW-Authenticate"), "invalid_token")
 		}
+	}
+}
+
+func TestMCPOrigin(t *testing.T) {
+	t.Setenv(httpx.EnvAllowedOrigins, "https://portal.example.com")
+	srv := newForwardedDex(t).server(t, []string{"agent-platform"})
+	mux := http.NewServeMux()
+	require.NoError(t, srv.setupMCPRoutes(mux, []string{"https://cors.example.com"}))
+	for _, tc := range []struct {
+		name   string
+		origin string
+		want   int
+	}{
+		{name: "no Origin passes", want: http.StatusUnauthorized},
+		{name: "the server's own origin passes", origin: "http://example.com", want: http.StatusUnauthorized},
+		{name: "an origin of MCP_ALLOWED_ORIGINS passes", origin: "https://portal.example.com", want: http.StatusUnauthorized},
+		{name: "an origin of ALLOWED_ORIGINS passes", origin: "https://cors.example.com", want: http.StatusUnauthorized},
+		{name: "a foreign origin is refused", origin: "https://evil.example.net", want: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", nil)
+			if tc.origin != "" {
+				request.Header.Set("Origin", tc.origin)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			require.Equal(t, tc.want, response.Code, response.Body.String())
+		})
 	}
 }
